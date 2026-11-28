@@ -22,6 +22,7 @@ module;
 #include <tuple>
 #include <utility>
 #include <variant>
+#include <vector>
 
 module forge.api.chain.outbox;
 
@@ -233,6 +234,7 @@ struct outbox::impl {
          current->final = std::move(result);
          co_await active.replace(std::move(*current));
          co_await active.commit();
+         changed.notify();
       }
    }
 
@@ -488,7 +490,9 @@ outbox::submit(forge::chain::protocol::chain_id chain, destination target,
           const auto staged = co_await impl_->stage(active, std::move(record), admit);
           require_running(stop);
           co_await active.commit();
-          co_await impl_->advance(staged, stop);
+          if (!impl_->settings.background_first_send) {
+             co_await impl_->advance(staged, stop);
+          }
           for (;;) {
              const auto observed = impl_->changed.epoch();
              const auto saved = co_await impl_->read(chain, id);
@@ -503,7 +507,8 @@ outbox::submit(forge::chain::protocol::chain_id chain, destination target,
                 FORGE_THROW_EXCEPTION(forge::chain::api::exceptions::deadline_exceeded,
                                       "unsent outbox transaction expired");
              }
-             if (impl_->in_flight(chain, id)) {
+             if ((impl_->settings.background_first_send && saved && saved->state == detail::delivery_state::staged) ||
+                 impl_->in_flight(chain, id)) {
                 co_await impl_->changed.async_wait(observed, stop);
              } else if (observed == impl_->changed.epoch()) {
                 FORGE_THROW_EXCEPTION(forge::chain::api::exceptions::unavailable,
@@ -568,28 +573,42 @@ outbox::retained(forge::db::object::transaction& read, forge::chain::protocol::c
 }
 
 boost::asio::awaitable<void> outbox::recover(std::stop_token parent_stop) {
-   auto scope = forge::asio::cancellation_scope{co_await boost::asio::this_coro::executor, std::array{parent_stop},
-                                                co_await boost::asio::this_coro::cancellation_state};
-   co_await scope.run<void>(
-       [&](std::stop_token stop) -> boost::asio::awaitable<void> {
-          require_running(stop);
-          auto read = co_await impl_->store.begin_read();
-          auto due = co_await read.index<detail::outbox_attempt_index, detail::by_due>()
-              .range(std::tuple{true, std::uint64_t{0}}, std::tuple{true, now_ms() + 1})
-              .page({.limit = static_cast<std::uint32_t>(impl_->settings.batch_limit)});
-          read = {};
-          for (const auto& attempt : due.items) {
-             if (stop.stop_requested()) {
-                co_return;
-             }
-             try {
-                co_await impl_->advance(attempt, stop);
-             } catch (const std::exception&) {
-                // The claim schedules another reconciliation even if I/O or its acknowledgement fails.
-             }
-          }
-       },
-       impl_->settings.timeout);
+   const auto executor = co_await boost::asio::this_coro::executor;
+   const auto deadline = std::chrono::steady_clock::now() + impl_->settings.timeout;
+   auto due = std::vector<detail::outbox_attempt>{};
+   {
+      auto selection = forge::asio::cancellation_scope{
+          executor, std::array{parent_stop}, co_await boost::asio::this_coro::cancellation_state};
+      co_await selection.run<void>(
+          [&](std::stop_token stop) -> boost::asio::awaitable<void> {
+             require_running(stop);
+             auto read = co_await impl_->store.begin_read();
+             due = (co_await read.index<detail::outbox_attempt_index, detail::by_due>()
+                        .range(std::tuple{true, std::uint64_t{0}}, std::tuple{true, now_ms() + 1})
+                        .page({.limit = static_cast<std::uint32_t>(impl_->settings.batch_limit)})).items;
+          },
+          impl_->settings.timeout);
+   }
+
+   for (const auto& attempt : due) {
+      const auto remaining = deadline - std::chrono::steady_clock::now();
+      if (parent_stop.stop_requested() || remaining <= std::chrono::steady_clock::duration::zero()) {
+         co_return;
+      }
+      // A staged delivery in background mode gets its own bounded interval.
+      // The pass deadline limits when the worker starts another attempt.
+      const auto timeout = impl_->settings.background_first_send && attempt.state == detail::delivery_state::staged
+                               ? impl_->settings.timeout
+                               : std::chrono::ceil<std::chrono::milliseconds>(remaining);
+      try {
+         auto delivery = forge::asio::cancellation_scope{
+             executor, std::array{parent_stop}, co_await boost::asio::this_coro::cancellation_state};
+         co_await delivery.run<void>(
+             [&](std::stop_token stop) { return impl_->advance(attempt, stop); }, timeout);
+      } catch (const std::exception&) {
+         // The claim schedules another reconciliation even if I/O or its acknowledgement fails.
+      }
+   }
 }
 
 } // namespace forge::api::chain

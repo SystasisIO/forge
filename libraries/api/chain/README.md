@@ -123,5 +123,11 @@ The outbox calls this check before the first possible send. Once a possible
 send is recorded, recovery follows the packet's retained replay policy.
 Applications reconstruct preparation from the saved packet on each recovery.
 
+Set `outbox::options::background_first_send` when a recovery loop is running
+and the caller has a separate waiting deadline. The caller still commits the
+packet and its admission atomically. The recovery loop owns first-send
+preparation and delivery. Cancellation of the wait after commit leaves that
+work scheduled. A successful call returns the acknowledged transaction ID.
+
 This API and its stored record format are preview. The embedded test is
 enabled by `FORGE_ENABLE_CHAIN_API_TESTS`.

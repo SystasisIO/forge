@@ -59,6 +59,9 @@ class outbox {
       std::function<boost::asio::awaitable<first_send_check>(
           forge::chain::protocol::chain_id, const destination&, forge::chain::protocol::transaction_id,
           const forge::chain::protocol::packed_transaction&, std::stop_token)> prepare_first_send;
+      // Requires a running recover() loop. Submit waits for acknowledgement
+      // while the recovery worker owns the first delivery.
+      bool background_first_send = false;
    };
 
    struct transport {
