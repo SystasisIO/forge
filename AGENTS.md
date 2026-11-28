@@ -117,9 +117,12 @@ The repository must stay neutral. Public APIs must not contain downstream produc
 - Do not write a nested type inline inside the owner class when it has virtual
   methods, many methods, its own pimpl, nested option/result families or is a
   consumer-facing interface in its own right.
-- Implementation details must stay as private forward declarations such as
-  `struct impl;` or `class api::impl;`, with definitions in the `.cpp`. Do not
-  create top-level public `*_impl` vocabulary for implementation types.
+- Keep implementation classes outside the exported API. A public class using
+  pimpl declares its `struct impl;` privately. Keep the
+  definition in the implementation, using a private header when several source
+  files need it. Concrete plugin API implementations are non-exported classes
+  in the plugin namespace. Follow [create-plugin](skills/create-plugin/SKILL.md)
+  for their declaration and access to the plugin's private state.
 
 Good:
 
