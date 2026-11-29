@@ -279,6 +279,11 @@ on the Object writer lane. Store instances over the same driver and family share
 the same neutral gate, so dropped-transaction cleanup and a reopened store cannot
 overlap backend writes.
 
+`transaction::has_objects<Model>()` checks for a primary record of a registered
+model in the current transaction. It reads at most one raw record and does not
+deserialize its value or consult secondary indexes. This is useful before
+accepting an application schema marker, when the row format may be unknown.
+
 ## Pre-commit Projection
 
 `transaction::projected_changes()` returns the current logical ObjectDB change
