@@ -114,6 +114,7 @@ class transaction {
 
    // Inspect the primary record range without deserializing object values.
    template <object_model Object> boost::asio::awaitable<bool> has_objects() const;
+   boost::asio::awaitable<bool> has_objects(forge::db::ids::object_id type) const;
 
    [[nodiscard]] forge::db::core::transaction& db_transaction() const;
    [[nodiscard]] change_set projected_changes() const;
@@ -774,7 +775,11 @@ boost::asio::awaitable<void> transaction::erase(forge::db::ids::object_id id) {
 
 template <object_model Object> boost::asio::awaitable<bool> transaction::has_objects() const {
    access{*this}.template ensure_registered<Object>();
-   auto range = detail::ordered_key::prefix_range(detail::record_key::object_prefix(object_id_of<Object>::value));
+   co_return co_await has_objects(object_id_of<Object>::value);
+}
+
+inline boost::asio::awaitable<bool> transaction::has_objects(forge::db::ids::object_id type) const {
+   auto range = detail::ordered_key::prefix_range(detail::record_key::object_prefix(type));
    const auto page = co_await scan_records(std::move(range), {.limit = 1});
    co_return !page.entries.empty();
 }

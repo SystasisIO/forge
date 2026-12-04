@@ -16,6 +16,47 @@ existing `object_index`, `indexed_by`, `primary_unique`, `ordered_*`, `ranked_*`
 `member`, `const_mem_fun` and `composite_key` templates; do not create wrappers
 or a second indexing mechanism.
 
+## Justify Persistent State Before Adding It
+
+Before introducing a table, stored field or index, record a short design note
+with four items:
+
+1. The concrete scenario and its requirement, with a source or a reproducible case.
+2. The owner and the operations that write and read it.
+3. Why an existing record, a typed reference or a calculation cannot cover the
+   scenario. For an index, name the query and measure representative data when
+   the tradeoff is uncertain.
+4. Its lifetime, cleanup rule and the behavior of an older store at startup.
+
+Review the note before implementation. Current call sites and passing tests can
+verify a proposed design, but do not establish the need for stored state. Keep
+failure handling tied to agreed requirements and reproducible scenarios.
+
+## Persisted States And Flags
+
+- Represent mutually exclusive states with an `enum class` that has an explicit
+  underlying type. Put independent boolean properties of the same record in
+  one zero-initialized `flags` field with named bit masks.
+- Use `std::uint8_t` for up to eight persisted flags or `std::uint16_t` when
+  more than eight are needed. Preserve the bit assignments as part of the row
+  format. Check the schema version when converting existing boolean fields.
+- Expose domain-named boolean methods for reading flags and use `const_mem_fun`
+  for queries that index a flag. Reflect the stored `flags` field once.
+
+The flag representation follows [BitShares asset options](https://github.com/bitshares/bitshares-core/blob/d82779932a5d866239659bcbcf07f4ba02729d1c/libraries/protocol/include/graphene/protocol/asset_ops.hpp#L63).
+
+## Persisted Time And Duration
+
+- Declare timestamps and intervals as time-point and duration types. Use
+  `std::chrono::sys_seconds` for a local Unix timestamp in seconds or an
+  existing Forge type with matching semantics. Use duration types for
+  age, timeout and retention intervals.
+- State the persisted epoch, unit and supported range. Reuse the matching
+  codec and explicitly project the sortable scalar for ordered indexes.
+  Keep raw integers at encoding and configuration boundaries.
+- Check older row bytes and index keys when changing the type or unit. Advance
+  the schema marker if the persisted representation changes.
+
 ## Declaration Layout
 
 - Indent by 3 spaces and keep lines within 120 columns.
