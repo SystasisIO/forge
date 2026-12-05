@@ -95,6 +95,8 @@ consumer. `details/` для таких `.cppm` не используется; о
 (`X.cppm` или `details/X.hxx`). Aspect-файл допустим только при наличии основного
 `X.cpp`. Единый суффикс `_<aspect>`; не `_`-префикс, не разнобой.
 
+Имена сущностей и операций сверяй по [cpp-naming](../cpp-naming/SKILL.md).
+
 **R6. Путь `include/` зеркалит namespace.**
 `include/<ns_root>/<lib_path>/` соответствует namespace `<ns_root>::<lib_path>`.
 

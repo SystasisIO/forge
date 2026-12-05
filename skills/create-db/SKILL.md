@@ -8,7 +8,8 @@ description: Create, change, format, or review host-side forge.db.object models 
 Apply [create-library](../create-library/SKILL.md) first for file ownership,
 module/source pairing and declaration-before-metadata placement. This skill
 adds the host-side `forge.db.object` declaration style; Contract SDK guest
-`multi_index` tables use [create-contract-library](../create-contract-library/SKILL.md).
+`multi_index` tables use [create-contract-library](../create-contract-library/SKILL.md). For names of models, fields, index tags and methods, apply
+[cpp-naming](../cpp-naming/SKILL.md).
 
 Read the current [DB Object README](../../libraries/db/object/README.md) for
 the descriptor, registration, transaction and ranked-schema contracts. Use
@@ -31,6 +32,37 @@ with four items:
 Review the note before implementation. Current call sites and passing tests can
 verify a proposed design, but do not establish the need for stored state. Keep
 failure handling tied to agreed requirements and reproducible scenarios.
+
+## Require A Minimal Model At Acceptance
+
+- Compact storage and a direct end-to-end flow are acceptance requirements
+  for schema refactoring. Ask a reviewer who did not author the change to
+  derive the smallest model from the agreed scenarios before presenting the
+  implementation. Compare that model with the actual reads and writes on
+  every participating node. Simplify any difference that no agreed scenario
+  or measured limit requires.
+- Give every durable fact one owner. Derive a value from that owner where
+  possible. Keep a projection for an index only with a named query, a
+  measured comparison with the simpler query, and an atomic consistency
+  rule. Retain protocol fields only where their exact value cannot be
+  reconstructed from the durable owners at the time of use.
+- Store each ownership link once. The child keeps its owner's typed record ID.
+  Read the children through that reference or an existing index. A pointer
+  from the owner is a separate fact only if it selects one specific child
+  among several valid ones. Name the selection and show a case where querying
+  the children cannot reconstruct it after restart.
+- Prefer `model::id_t` for local references and keep the type number with its
+  model. A lightweight ID declaration belongs beside its owner when importing
+  the complete model creates a dependency cycle. Use the protocol identity at
+  the network boundary.
+- Check the supported range, sign and serialized size of counters, enum values
+  and bit sets, including index keys. Choose the width from the domain and
+  verify old format handling.
+- Record the persisted shape before and after, including nested fields,
+  measured row, data and index sizes under the same load before and after
+  normal cleanup, and the cost of reads affected by the tradeoff. Count
+  referenced blobs with their owners. Resolve the review before acceptance,
+  and report any acceptance check that could not be completed.
 
 ## Persisted States And Flags
 
@@ -60,6 +92,15 @@ The flag representation follows [BitShares asset options](https://github.com/bit
 ## Declaration Layout
 
 - Indent by 3 spaces and keep lines within 120 columns.
+- Describe each model and nested stored struct in English. Explain what
+  fact the type owns and why its data belongs together. A type with several
+  responsibilities worth explaining may need a short documentation block.
+- Document every persisted field in English, including nested fields. Keep
+  simple explanations short. Use a longer comment when the source, unit,
+  meaning of absence or invariant matters to correct use.
+- Read the declaration as a whole. Use blank lines at changes of subject
+  and between data, methods, indexes and serialization. Keep closely
+  related fields together. Preserve reflected order for layout-only edits.
 - Declare the model before its index descriptor. Put the object type argument
   and `indexed_by<...>` on separate lines beneath `object_index<`.
 - Keep a simple index on one line when it fits, including its short leaf
@@ -95,17 +136,25 @@ Fragment of an owning module that imports `forge.db.object.object` and
 ```cpp
 export namespace forge::example {
 
+// Measurements of the same retained payload.
 struct payload_stats {
+   // Length in bytes before storage encoding.
    std::uint64_t bytes = 0;
 };
 
+// Retained content metadata used without loading the content itself.
 struct payload {
+   // Measurements obtained before publishing the retained content.
    payload_stats stats;
 };
 
+// Retained payload metadata indexed by name and group.
 struct item : forge::db::object::object<item, 1, 7> {
+   // Stable name used for exact lookup.
    std::string name;
+   // Group used to browse and count related items.
    std::uint32_t group = 0;
+   // Metadata used to index the payload by size.
    payload content;
 
    constexpr std::uint64_t size() const noexcept
