@@ -65,7 +65,7 @@ one real call site. Identify the subject, operation, and observable guarantees.
   explanation. Use a `/** ... */` block for longer documentation. Put both
   delimiters on their own lines. Align the opening delimiter with the
   declaration. Align the leading asterisks and the closing delimiter
-  one column to the right.
+  one column to the right. Do not use `///` for declaration comments.
 - Indent by three spaces per level and use spaces for alignment. Keep lines
   within 120 columns, subject to the owning repository's documented
   exceptions. Group related declarations and fields. Separate distinct
