@@ -10,6 +10,8 @@ The repository must stay neutral. Public APIs must not contain downstream produc
 
 - Before creating, extending, moving, renaming or reviewing a library under
   `libraries/`, load and apply `create-library`.
+- For C++ naming, declaration comments and source formatting, apply
+  [cpp-naming](skills/cpp-naming/SKILL.md).
 - Before creating, changing, formatting or reviewing host-side DB Object models
   or index declarations, apply `create-library` first and then
   [create-db](skills/create-db/SKILL.md). Contract SDK guest `multi_index`
@@ -89,7 +91,7 @@ The repository must stay neutral. Public APIs must not contain downstream produc
   `FORGE_CHAIN_API(...)` macro may export only its generated local registry traits
   and Chain client proxy specialization.
 - Use C++17 nested namespace syntax (`namespace forge::raw { ... }`), not legacy nested braces (`namespace forge { namespace raw { ... } }`).
-- Indentation is 3 spaces per level. Hard tabs are forbidden.
+- Apply the [C++ documentation and formatting rules](skills/cpp-naming/SKILL.md#documentation-and-formatting).
 - Public `.hpp` / `.h` files under source `include/forge` are forbidden except macro-only headers. Macro-only headers must not declare public types, functions, templates or old header-wrapper APIs.
 - Generated Contract SDK C ABI headers are a narrow build/install artifact exception: they may declare only C-compatible ABI types and intrinsic functions, must be generated outside library source `include/forge`, and must not contain C++ templates or runtime implementation.
 - Do not create nested public include directories under `include/forge/<lib>`.

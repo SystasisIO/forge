@@ -96,6 +96,8 @@ consumer. `details/` для таких `.cppm` не используется; о
 `X.cpp`. Единый суффикс `_<aspect>`; не `_`-префикс, не разнобой.
 
 Имена сущностей и операций сверяй по [cpp-naming](../cpp-naming/SKILL.md).
+Для комментариев к объявлениям и их оформления применяй его раздел
+[Documentation and formatting](../cpp-naming/SKILL.md#documentation-and-formatting).
 
 **R6. Путь `include/` зеркалит namespace.**
 `include/<ns_root>/<lib_path>/` соответствует namespace `<ns_root>::<lib_path>`.

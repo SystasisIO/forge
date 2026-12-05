@@ -1,6 +1,6 @@
 ---
 name: cpp-naming
-description: Name or review C++ types, fields, functions, index tags and contracts in Forge-compatible code. Apply when introducing or changing names in modules, APIs, protocol messages or host models.
+description: Name, document, format, or review C++ declarations in Forge-compatible code. Apply to modules, APIs, protocol types, and host models.
 ---
 
 # C++ Naming
@@ -49,16 +49,56 @@ one real call site. Identify the subject, operation, and observable guarantees.
   permission or eligibility and `is_` describes identity or state. Use an
   unprefixed question such as `empty()` when it already reads clearly.
 
+## Documentation and formatting
+
+- Write declaration comments in English. Document public interfaces and their
+  methods, public and protocol types and their fields, and persisted models
+  and fields, including nested types and fields. Explain what each type
+  represents, who owns or supplies its facts, and why its fields belong
+  together.
+- State the guarantees a caller needs. Where they matter, explain units and
+  clocks, the meaning of absence or unset values, bounds and invariants,
+  and failure or retry behavior. For operations, specify observable state
+  changes, I/O, waiting and lifetime requirements when relevant. Explain
+  what the declaration alone cannot tell the reader.
+- Use a short `//` comment immediately above a declaration for one concise
+  explanation. Use a `/** ... */` block for longer documentation. Put both
+  delimiters on their own lines. Align the opening delimiter with the
+  declaration. Align the leading asterisks and the closing delimiter
+  one column to the right.
+- Indent by three spaces per level and use spaces for alignment. Keep lines
+  within 120 columns, subject to the owning repository's documented
+  exceptions. Group related declarations and fields. Separate distinct
+  groups and the data, methods, indexes and metadata blocks with blank
+  lines. Preserve declared and reflected field order in layout-only edits.
+- Read the declaration with a real call site during review. Check that the
+  comment correctly explains the owner, valid inputs, result, absence,
+  failure and observable effects that matter to that caller.
+
+```cpp
+struct reservation {
+   // Account responsible for this reservation.
+   std::string owner;
+
+   /**
+    * Earliest Unix time at which renewal is allowed.
+    *
+    * An empty value means this reservation cannot be renewed.
+    */
+   std::optional<std::chrono::sys_seconds> renew_after;
+};
+```
+
 ## Review
 
 1. Identify what one row, value or message represents and whose fact it is.
-2. At the call site, tell whether the operation can change state, wait or
-   finish without a value. Resolve ambiguity before approving the name.
+2. Check the name and documented guarantees at a real call site. Resolve
+   ambiguity before approving the declaration.
 3. Check public and serialized names separately. Keep table numbers, index
    keys, enum values and stored field order stable during internal renames.
-4. Apply [create-db](../create-db/SKILL.md) for table documentation and storage
-   semantics. Comments explain intent and invariants. Automated checks can
-   check spelling and form. A reviewer checks meaning and scope.
+4. Apply [create-db](../create-db/SKILL.md) for persisted storage semantics
+   and index declarations. Automated checks verify spelling and form. A
+   reviewer checks meaning and scope.
 
 Sources for consistent spelling and explicit contracts are the
 [C++ Core Guidelines naming rules](https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#S-naming),

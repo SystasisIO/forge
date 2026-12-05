@@ -7,9 +7,10 @@ description: Create, change, format, or review host-side forge.db.object models 
 
 Apply [create-library](../create-library/SKILL.md) first for file ownership,
 module/source pairing and declaration-before-metadata placement. This skill
-adds the host-side `forge.db.object` declaration style; Contract SDK guest
-`multi_index` tables use [create-contract-library](../create-contract-library/SKILL.md). For names of models, fields, index tags and methods, apply
-[cpp-naming](../cpp-naming/SKILL.md).
+adds the host-side `forge.db.object` declaration style. Contract SDK guest
+`multi_index` tables use [create-contract-library](../create-contract-library/SKILL.md).
+Apply [cpp-naming](../cpp-naming/SKILL.md) for names and the shared rules for
+[documentation and formatting](../cpp-naming/SKILL.md#documentation-and-formatting).
 
 Read the current [DB Object README](../../libraries/db/object/README.md) for
 the descriptor, registration, transaction and ranked-schema contracts. Use
@@ -91,16 +92,6 @@ The flag representation follows [BitShares asset options](https://github.com/bit
 
 ## Declaration Layout
 
-- Indent by 3 spaces and keep lines within 120 columns.
-- Describe each model and nested stored struct in English. Explain what
-  fact the type owns and why its data belongs together. A type with several
-  responsibilities worth explaining may need a short documentation block.
-- Document every persisted field in English, including nested fields. Keep
-  simple explanations short. Use a longer comment when the source, unit,
-  meaning of absence or invariant matters to correct use.
-- Read the declaration as a whole. Use blank lines at changes of subject
-  and between data, methods, indexes and serialization. Keep closely
-  related fields together. Preserve reflected order for layout-only edits.
 - Declare the model before its index descriptor. Put the object type argument
   and `indexed_by<...>` on separate lines beneath `object_index<`.
 - Keep a simple index on one line when it fits, including its short leaf
