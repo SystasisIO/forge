@@ -5,6 +5,7 @@ import re
 import sys
 from pathlib import Path
 
+from check_p2p_feature_inventory import registered_runner_acceptance_pairs
 from provenance import (
     donor_checkout_head_errors,
     donor_revision_schema_errors,
@@ -23,7 +24,7 @@ def reject_duplicate_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
 
 def scenario_profiles(runner_path: Path) -> set[tuple[str, str]]:
     source = runner_path.read_text()
-    tree = ast.parse(runner_path.read_text(), filename=str(runner_path))
+    tree = ast.parse(source, filename=str(runner_path))
     for statement in tree.body:
         if not isinstance(statement, ast.Assign) or len(statement.targets) != 1:
             continue
@@ -42,15 +43,20 @@ def scenario_profiles(runner_path: Path) -> set[tuple[str, str]]:
         for profile in value:
             if source.count(f'"{profile}"') < 2:
                 raise ValueError(f"live scenario profile {profile!r} is not used by the runner")
-        return {
+        pairs = {
             (profile, scenario)
             for profile, scenarios in value.items()
             for scenario in scenarios
         }
+        # Dedicated suites also dispatch scenarios outside the general smoke profiles.
+        for runner_id, _ in registered_runner_acceptance_pairs(runner_path):
+            profile, _, scenario = runner_id.partition("/")
+            pairs.add((profile, scenario))
+        return pairs
     raise ValueError("runner does not declare LIVE_SCENARIO_PROFILES")
 
 
-def executable_source_corpora(root: Path, manifest: str) -> dict[str, str]:
+def test_source_corpora(root: Path, manifest: str) -> dict[str, str]:
     corpora: dict[str, str] = {}
     for match in re.finditer(r"add_executable\s*\((?P<body>.*?)\)", manifest, re.DOTALL):
         tokens = re.findall(r"[^\s()]+", match.group("body"))
@@ -65,6 +71,28 @@ def executable_source_corpora(root: Path, manifest: str) -> dict[str, str]:
             if source.is_file():
                 sources.append(source.read_text(errors="replace"))
         corpora[target] = "\n".join(sources)
+
+    interop_dir = root / "tests/libp2p_interop"
+    unittest_registration = (
+        r"add_test\s*\(\s*NAME\s+(\w+)\s+COMMAND\s+\$\{Python3_EXECUTABLE\}"
+        r"\s+-B\s+-m\s+unittest\s+((?:\w+\s+)+?)"
+        r"WORKING_DIRECTORY\s+\$\{CMAKE_CURRENT_SOURCE_DIR\}/libp2p_interop\s*\)"
+    )
+    for target, modules in re.findall(unittest_registration, manifest):
+        names = []
+        for module in modules.split():
+            source = interop_dir / (module + ".py")
+            tree = ast.parse(source.read_text(), filename=str(source))
+            for test_class in tree.body:
+                if not isinstance(test_class, ast.ClassDef) or not any(
+                    ast.unparse(base) in {"TestCase", "unittest.TestCase"} for base in test_class.bases
+                ):
+                    continue
+                names.extend(
+                    method.name for method in test_class.body
+                    if isinstance(method, ast.FunctionDef) and method.name.startswith("test_")
+                )
+        corpora[target] = "\n".join(names)
     return corpora
 
 
@@ -133,8 +161,12 @@ def main() -> int:
     registered_tests.update(
         re.findall(r"add_test\s*\(\s*NAME\s+([A-Za-z0-9_]+)", test_manifest, re.DOTALL)
     )
-    target_corpora = executable_source_corpora(root, test_manifest)
-    profiles = scenario_profiles(root / "tests/libp2p_interop/runner.py")
+    try:
+        target_corpora = test_source_corpora(root, test_manifest)
+        profiles = scenario_profiles(root / "tests/libp2p_interop/runner.py")
+    except (OSError, SyntaxError, ValueError) as error:
+        print(f"ERROR: donor matrix: {error}", file=sys.stderr)
+        return 1
     scenario_names = {scenario for _, scenario in profiles}
 
     seen: set[str] = set()

@@ -92,7 +92,7 @@
     "rust_fixture/upgrade_observer.rs": "199bcbf3cc5911cb1c37df774dc8fdbe67003adeac22ae265d10e083ea29786e"
   },
   "runtime_artifact_sources": {
-    "../CMakeLists.txt": "951de8d5d99fcbd8fa9868911721acde62b3171862e3a5ff569a777c5d39aef1",
+    "../CMakeLists.txt": "fc3431c5d8614378af69d478aef2de862c93698dfa1d2575619e9af8ef877dce",
     "autonat_acceptance.py": "73a46c9be9c0e68fd25c26065839126586783777fe2f49f99df284b1eb1dbb3c",
     "autonat_cases.py": "5c9e84517f80034d5af23e5351c533960c736e2d12501e7f67caec5f91d6397b",
     "autonat_evidence.py": "737e70d9e54a569efb890366f49ebeb57309b599a9468f48fa8753332fd7329d",
@@ -194,9 +194,9 @@
     "upgrade_evidence.py": "37dd2b768a363152e54e3a9640ec3419c10c62e03051b6891df22128ffd47532"
   },
   "evidence_sources": {
-    "donor_cases.json": "64cc5ef50aa0f899bb43736011b42564364ff0327e2653d49767901528643589",
+    "donor_cases.json": "2ba3085bb26c9fdf5f9773c828d050a39bb6cd97f556a2fa0998a29cbf6b04b5",
     "p2p_donor_capabilities.json": "2df2880fb567a8cc16bf4a374f73d41bb4a37737e9e7fac0a3dfe3fe2030e87d",
-    "p2p_feature_inventory.json": "b79390438d9a40fbe637afb2e518a337e9e947076712f5401c353406a743e89e"
+    "p2p_feature_inventory.json": "fd4c4cb5c36fe92731b023136cb18015ac60b995081b64907af3cc352feccb53"
   },
   "regression_sources": {
     "../quic_p2p/control/node_session_fixture_extensions.cpp": "241871e9b4132ccf93b651d4dd604e36a9357bbd2dfe9bc54bb7cbc153604686",
@@ -229,7 +229,7 @@
     "test_path_cases.py": "e555ce8269a7396fd845a73ff87e8e18e16b8e1ccbefc051c19f15b5b1f9a7f4",
     "test_path_evidence.py": "1a08935b7d0259f7e8014d866cdb9a443a81c4f98cd6a831191c30c865c7ed4d",
     "test_path_network.py": "5547c1cd06970c87e47f53e1ef31bfe02a59ffb0a18f834dba5223eb504b756d",
-    "test_path_registration.py": "72d4e80f9b58271c5b29e89d0711addd364e28c9db19d1893fd88f9cc10cbcd4",
+    "test_path_registration.py": "d07676a373fadf50cc6c76d8c3790b64d74a1bb118ba71bdebee52769dd16508",
     "test_path_wire.py": "f2290a82b085cf4661c7ccd7bd76dc2501b75f737aa68dc3b47f46472228dd5e",
     "test_plugin_autonat_acceptance.py": "8b3381dabdbde5e190b118d83cdb17ccd2c6d316feb702a317cf9fb447e02cb8",
     "test_plugin_autonat_cases.py": "17dd47dfec951bd13f9d23cd866bcd28b362ffcbfcb3013bc6ce1475427f280f",

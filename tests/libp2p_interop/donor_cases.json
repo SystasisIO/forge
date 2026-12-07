@@ -241,8 +241,10 @@
         "test_forge_quic_p2p p2p_autorelay_refresh_respects_candidate_and_target_limits",
         "test_forge_quic_p2p p2p_relay_fallback_refreshes_candidate_without_explicit_relay_peer",
         "test_forge_quic_p2p p2p_discovery_refresh_learns_dht_and_rendezvous_relay_candidates_for_autorelay",
-        "test_forge_quic_p2p autorelay_manager_tests",
-        "test_forge_libp2p_interop autorelay"
+        "test_forge_p2p_autorelay renewal_and_acquisition_use_separate_target_accounting",
+        "test_forge_libp2p_interop autorelay_lifecycle",
+        "test_forge_libp2p_interop autorelay_lifecycle_native_tcp_yamux",
+        "test_forge_libp2p_interop autorelay_lifecycle_native_tcp_tls_yamux"
       ],
       "forge_live_scenario": [
         { "profile": "quic_stage6", "scenario": "autorelay_lifecycle" },
@@ -266,7 +268,7 @@
       "mapping_state": "mapped",
       "forge_tests": [
         "test_forge_quic_p2p p2p_libp2p_dcutr_codec_matches_spec_shape",
-        "test_forge_p2p_path_management",
+        "test_forge_p2p_path_management dcutr_source_uses_complete_carrier_tuple_not_first_listener_port",
         "test_forge_libp2p_interop dcutr"
       ],
       "forge_live_scenario": [
@@ -298,7 +300,7 @@
       ],
       "mapping_state": "mapped",
       "forge_tests": [
-        "test_forge_p2p_path_management",
+        "test_forge_p2p_path_management coordinated_node_tcp_uses_real_listener_source_and_one_logical_permit",
         "test_forge_libp2p_interop coordinated_dial_port_reuse",
         "test_forge_libp2p_interop coordinated_dial_port_reuse_private_pnet"
       ],
@@ -419,7 +421,10 @@
       "mapping_state": "mapped",
       "forge_tests": [
         "test_forge_libp2p_interop ping", "test_forge_libp2p_interop identify",
-        "test_forge_libp2p_interop relay_reserve", "test_forge_libp2p_interop autorelay"
+        "test_forge_libp2p_interop relay_reserve",
+        "test_forge_libp2p_interop relay_v2_service",
+        "test_forge_libp2p_interop relay_v2_service_native_tcp_yamux",
+        "test_forge_libp2p_interop relay_v2_service_native_tcp_tls_yamux"
       ],
       "forge_live_scenario": [
         {
@@ -629,7 +634,7 @@
       ],
       "donor_case": [ "mixed relay topology", "CONNECT", "SYNC", "direct upgrade", "authenticated relay fallback after failure/cancellation" ],
       "mapping_state": "mapped",
-      "forge_tests": [ "test_forge_libp2p_interop dcutr", "forge_interop_fixture path-live" ],
+      "forge_tests": [ "test_forge_libp2p_interop dcutr" ],
       "forge_live_scenario": [
         {
           "profile": "quic_stage6",
@@ -944,8 +949,15 @@
       ],
       "mapping_state": "mapped",
       "forge_tests": [
-        "test_forge_p2p_pubsub_score", "test_forge_p2p_pubsub_router",
-        "test_forge_libp2p_pubsub_evidence", "test_forge_p2p_pubsub_acceptance"
+        "test_forge_p2p_pubsub_score p4_penalizes_actual_invalid_senders_but_ignore_and_retry_have_no_invalid_penalty",
+        "test_forge_p2p_pubsub_router native_off_mesh_gossip_ignore_negative_prune_and_replacement_are_causal",
+        "test_forge_libp2p_pubsub_evidence test_inventory_requires_the_full_native_dispatch_and_private_inputs",
+        "test_forge_libp2p_interop gossipsub_v1_0_fallback",
+        "test_forge_libp2p_interop gossipsub_v1_1",
+        "test_forge_libp2p_interop gossipsub_v1_0_fallback_native_tcp_yamux",
+        "test_forge_libp2p_interop gossipsub_v1_1_native_tcp_yamux",
+        "test_forge_libp2p_interop gossipsub_v1_0_fallback_private_tcp_yamux_pnet",
+        "test_forge_libp2p_interop gossipsub_v1_1_private_tcp_yamux_pnet"
       ],
       "forge_live_scenario": [
         { "profile": "quic_stage6", "scenario": "gossipsub_v1_0_fallback" },
@@ -977,8 +989,19 @@
       ],
       "mapping_state": "mapped",
       "forge_tests": [
-        "test_forge_p2p_pubsub_control_queue", "test_forge_libp2p_pubsub_extension_evidence",
-        "test_forge_p2p_pubsub_extensions_acceptance"
+        "test_forge_p2p_pubsub_control_queue native_idontwant_after_gate_suppresses_cached_reply_but_preserves_controls_peers_and_ttl",
+        "test_forge_p2p_pubsub_control_queue native_v13_first_snapshot_and_stream_reconnect",
+        "test_forge_p2p_pubsub_control_queue native_parts_metadata_reentrant_reply_and_full_fallback",
+        "test_forge_libp2p_pubsub_extension_evidence test_runner_dispatch_is_exact36_with_only_six_independent_companions",
+        "test_forge_libp2p_interop gossipsub_v1_2",
+        "test_forge_libp2p_interop gossipsub_v1_3",
+        "test_forge_libp2p_interop partial_messages",
+        "test_forge_libp2p_interop gossipsub_v1_2_native_tcp_yamux",
+        "test_forge_libp2p_interop gossipsub_v1_3_native_tcp_yamux",
+        "test_forge_libp2p_interop partial_messages_native_tcp_yamux",
+        "test_forge_libp2p_interop gossipsub_v1_2_private_tcp_yamux_pnet",
+        "test_forge_libp2p_interop gossipsub_v1_3_private_tcp_yamux_pnet",
+        "test_forge_libp2p_interop partial_messages_private_tcp_yamux_pnet"
       ],
       "forge_live_scenario": [
         { "profile": "quic_stage6", "scenario": "gossipsub_v1_2" },

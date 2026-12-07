@@ -7,6 +7,7 @@ from pathlib import Path
 import unittest
 from unittest.mock import patch
 
+from check_donor_matrix import scenario_profiles
 from check_p2p_feature_inventory import (
     PATH_REGISTRATION_SCENARIOS, path_registration_source_errors, registered_path_pairs,
     registered_runner_acceptance_pairs,
@@ -131,21 +132,26 @@ class PathInventoryRegistrationTests(unittest.TestCase):
             with patch.object(Path, "is_file", return_value=False):
                 self.assertTrue(path_registration_source_errors(self.root, owner, capability, scenario))
 
-    def test_donor_bindings_match_canonical_selectors_without_changing_remaining_stages(self):
+    def test_donor_matrix_uses_exact_dispatched_selectors(self):
+        profiles = scenario_profiles(self.source_dir / "runner.py")
+        self.assertIn(("quic_stage6", "dcutr"), profiles)
+        self.assertIn(("quic_stage6", "autorelay_lifecycle"), profiles)
+        self.assertNotIn(("quic_stage6", "autorelay"), profiles)
+        self.assertNotIn(("tcp_stage6", "dcutr"), profiles)
+
+    def test_donor_bindings_preserve_registered_path_contracts_and_feature_states(self):
         cases = {value["id"]: value for value in json.loads((self.source_dir / "donor_cases.json").read_text())["cases"]}
-        for _, _, scenario in self.entries():
+        required, errors = required_scenarios(self.manifest(), "stage6")
+        self.assertEqual(errors, [])
+        for owner, _, scenario in self.entries():
             case = cases[scenario["source_case_id"]]
             selectors = {f"{value['profile']}/{value['scenario']}" for value in case["forge_live_scenario"]}
             self.assertEqual(case["mapping_state"], "mapped")
             self.assertIn(scenario["runner_scenario_id"], selectors)
+            self.assertIn(f"test_forge_libp2p_interop {scenario['id']}", case["forge_tests"])
+            self.assertIn((owner, scenario["id"]), required)
             for prefix in ("donors/go-libp2p/", "donors/rust-libp2p/"):
                 self.assertTrue(any(value.startswith(prefix) for value in case["donor_file"]))
-        manifest = self.manifest()
-        planned = [(owner, scenario) for owner, entry in manifest["interop_acceptance_registry"]["capabilities"].items()
-                   for scenario in entry["scenarios"] if scenario["registration"] == "planned"]
-        self.assertEqual(len(planned), 9)
-        self.assertTrue(all(owner.startswith("pubsub.") for owner, _ in planned))
-        self.assertEqual(len(required_scenarios(manifest, "stage6")[1]), 9)
         states = {value["id"]: value["state"] for value in json.loads((self.source_dir / "p2p_feature_inventory.json").read_text())["features"]}
         self.assertEqual(states["protocol.dcutr"], "partial")
         self.assertEqual(states["transport.tcp_yamux"], "unverified")
