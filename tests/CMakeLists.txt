@@ -1684,7 +1684,7 @@ add_executable(test_forge_p2p_identity_codecs
    unit/main.cpp
    quic_p2p/identity_codec_tests.cpp
 )
-target_link_libraries(test_forge_p2p_identity_codecs forge_net_p2p forge_variant forge_schema forge_raw
+target_link_libraries(test_forge_p2p_identity_codecs forge_net_p2p_identity forge_variant forge_schema forge_raw
    Boost::included_unit_test_framework)
 add_test(NAME test_forge_p2p_identity_codecs COMMAND test_forge_p2p_identity_codecs
    WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
@@ -3127,6 +3127,17 @@ add_custom_target(
    DEPENDS test_forge_package_install
 )
 add_custom_target(
+   test_forge_package_net_p2p_identity_component
+   COMMAND ${CMAKE_CTEST_COMMAND}
+      --build-and-test
+      ${CMAKE_CURRENT_SOURCE_DIR}/package_net_p2p_identity_component
+      ${CMAKE_BINARY_DIR}/forge-package-net-p2p-identity-component
+      --build-generator ${CMAKE_GENERATOR}
+      --build-options ${FORGE_PACKAGE_CONSUMER_BUILD_OPTIONS}
+      --test-command forge_package_net_p2p_identity_component
+   DEPENDS test_forge_package_install
+)
+add_custom_target(
    test_forge_package_net_p2p_component
    COMMAND ${CMAKE_CTEST_COMMAND}
       --build-and-test
@@ -4225,6 +4236,17 @@ add_test(
       --test-command forge_package_net_quic_component
 )
 set_tests_properties(test_forge_package_net_quic_component PROPERTIES DEPENDS test_forge_package_install)
+add_test(
+   NAME test_forge_package_net_p2p_identity_component
+   COMMAND ${CMAKE_CTEST_COMMAND}
+      --build-and-test
+      ${CMAKE_CURRENT_SOURCE_DIR}/package_net_p2p_identity_component
+      ${CMAKE_BINARY_DIR}/forge-package-net-p2p-identity-component
+      --build-generator ${CMAKE_GENERATOR}
+      --build-options ${FORGE_PACKAGE_CONSUMER_BUILD_OPTIONS}
+      --test-command forge_package_net_p2p_identity_component
+)
+set_tests_properties(test_forge_package_net_p2p_identity_component PROPERTIES DEPENDS test_forge_package_install)
 add_test(
    NAME test_forge_package_net_p2p_component
    COMMAND ${CMAKE_CTEST_COMMAND}

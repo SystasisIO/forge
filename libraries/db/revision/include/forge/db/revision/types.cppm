@@ -1,9 +1,11 @@
 module;
 
 #include <boost/describe.hpp>
+#include <forge/exceptions/macros.hpp>
 
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <string>
 #include <vector>
@@ -14,6 +16,8 @@ import forge.db.object.index;
 import forge.db.object.object;
 import forge.db.object.system;
 import forge.db.ids.object_id;
+import forge.raw.exceptions;
+import forge.raw.raw;
 
 export namespace forge::db::revision {
 
@@ -44,7 +48,9 @@ struct state : forge::db::object::system_object<state, forge::db::object::system
    using base_type = forge::db::object::system_object<
       state, forge::db::object::system::type_id::revision_state>;
 
-   static constexpr std::uint32_t current_format_version = 1;
+   static constexpr std::uint32_t legacy_format_version = 1;
+   static constexpr std::uint32_t current_format_version = legacy_format_version;
+   static constexpr std::uint32_t positioned_format_version = 2;
 
    std::uint32_t format_version = current_format_version;
    revision_id_t next_revision = 1;
@@ -53,10 +59,41 @@ struct state : forge::db::object::system_object<state, forge::db::object::system
    revision_id_t oldest_retained = 1;
    std::uint64_t next_delta = 1;
 
+   // Logical position of head in a positioned journal. Absent before the first active revision and in v1.
+   std::optional<std::uint64_t> position;
+   // Logical position of prune_baseline, or the initial position when no revision has been pruned.
+   std::optional<std::uint64_t> base_position;
+
    bool operator==(const state&) const = default;
 
+   template <typename Stream> friend void raw_pack(Stream& stream, const state& value) {
+      forge::raw::pack(stream, value.id, value.format_version, value.next_revision, value.head,
+                       value.prune_baseline, value.oldest_retained, value.next_delta);
+      if (value.format_version == positioned_format_version) {
+         forge::raw::pack(stream, value.position, value.base_position);
+      }
+   }
+
+   template <typename Stream> friend void raw_unpack(Stream& stream, state& value) {
+      forge::raw::unpack(stream, value.id, value.format_version);
+      if (value.format_version != legacy_format_version && value.format_version != positioned_format_version) {
+         FORGE_THROW_EXCEPTION(forge::raw::exceptions::codec_error, "unsupported db revision state version");
+      }
+      forge::raw::unpack(stream, value.next_revision, value.head, value.prune_baseline, value.oldest_retained,
+                         value.next_delta);
+      value.position.reset();
+      value.base_position.reset();
+      if (value.format_version == positioned_format_version) {
+         forge::raw::unpack(stream, value.position, value.base_position);
+         if (!value.base_position || value.position.has_value() != value.head.has_value()) {
+            FORGE_THROW_EXCEPTION(forge::raw::exceptions::codec_error, "invalid db revision position metadata");
+         }
+      }
+   }
+
    BOOST_DESCRIBE_CLASS(state, (base_type),
-                        (format_version, next_revision, head, prune_baseline, oldest_retained, next_delta), (), ())
+                        (format_version, next_revision, head, prune_baseline, oldest_retained, next_delta, position,
+                         base_position), (), ())
 };
 
 struct entry : forge::db::object::system_object<entry, forge::db::object::system::type_id::revision_entry> {
@@ -67,9 +104,39 @@ struct entry : forge::db::object::system_object<entry, forge::db::object::system
    std::uint64_t first_delta = 0;
    std::uint64_t delta_count = 0;
 
+   // Logical position of this revision. Absent in v1 entries.
+   std::optional<std::uint64_t> position;
+
    bool operator==(const entry&) const = default;
 
-   BOOST_DESCRIBE_CLASS(entry, (base_type), (parent, first_delta, delta_count), (), ())
+ private:
+   // The allocator never assigns this ID to a delta, so the prefix is unambiguous in nested Raw values.
+   static constexpr auto positioned_marker = std::numeric_limits<std::uint64_t>::max();
+
+   template <typename Stream> friend void raw_pack(Stream& stream, const entry& value) {
+      forge::raw::pack(stream, value.id, value.parent);
+      if (value.position) {
+         forge::raw::pack(stream, positioned_marker, value.first_delta, value.delta_count, *value.position);
+      } else {
+         forge::raw::pack(stream, value.first_delta, value.delta_count);
+      }
+   }
+
+   template <typename Stream> friend void raw_unpack(Stream& stream, entry& value) {
+      forge::raw::unpack(stream, value.id, value.parent, value.first_delta);
+      value.position.reset();
+      if (value.first_delta == positioned_marker) {
+         forge::raw::unpack(stream, value.first_delta, value.delta_count, value.position.emplace());
+         if (value.first_delta == positioned_marker) {
+            FORGE_THROW_EXCEPTION(forge::raw::exceptions::codec_error, "invalid db revision entry delta range");
+         }
+      } else {
+         forge::raw::unpack(stream, value.delta_count);
+      }
+   }
+
+ public:
+   BOOST_DESCRIBE_CLASS(entry, (base_type), (parent, first_delta, delta_count, position), (), ())
 };
 
 struct delta : forge::db::object::system_object<delta, forge::db::object::system::type_id::revision_delta> {

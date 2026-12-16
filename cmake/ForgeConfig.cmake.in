@@ -137,6 +137,7 @@ set(
    net_websocket
    net_quic
    net_pnet
+   net_p2p_identity
    net_p2p
    plugins_chain_signer
    plugins_chain_outbox
@@ -735,7 +736,16 @@ macro(_forge_add_component component)
          _forge_add_component(crypto_digest)
          _forge_add_component(crypto_symmetric)
          _forge_add_component(net_transport)
+      elseif("${component}" STREQUAL "net_p2p_identity")
+         _forge_add_component(exceptions)
+         _forge_add_component(multiformats)
+         _forge_add_component(variant)
+         _forge_add_component(schema)
+         _forge_add_component(codec_base58)
+         _forge_add_component(crypto_asymmetric)
+         _forge_add_component(crypto_pki)
       elseif("${component}" STREQUAL "net_p2p")
+         _forge_add_component(net_p2p_identity)
          _forge_add_component(log)
          _forge_add_component(chrono)
          _forge_add_component(schema)

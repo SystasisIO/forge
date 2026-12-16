@@ -115,6 +115,7 @@ int main() {
       auto settings = forge::plugins::db::store::config{};
       settings.stores.push_back({.name = "native", .driver = "mdbx", .path = stage.string(),
           .object = forge::plugins::db::store::object_layer_config{},
+          .revision = forge::plugins::db::store::revision_layer_config{},
           .mdbx = forge::plugins::db::store::mdbx_driver_config{
               .durability = "durable-sync", .map = {.upper_size = std::uint64_t{64U * 1024U * 1024U}}}});
       app->configure(forge::config::core::encode(settings, "plugins.db.store"));
@@ -125,7 +126,7 @@ int main() {
       forge::asio::blocking::run(app->runtime(), app->shutdown());
       app.reset();
       std::filesystem::remove_all(root);
-      std::cout << "PASS installed multi-TU native registration / typed read-write-index / duplicate-model / strict-close\n";
+      std::cout << "PASS installed typed read-write-index, revision before-image, registration and strict close\n";
       return 0;
    } catch (const std::exception& error) {
       if (app) {

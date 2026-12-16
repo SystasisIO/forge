@@ -16,6 +16,7 @@ target_link_libraries(
       forge_api_stream
       forge_crypto_digest
       forge_net_p2p
+      forge_net_p2p_identity
       Boost::asio
    PRIVATE
       forge_asio

@@ -18,6 +18,7 @@ module forge.package.db.registration.catalog;
 
 import forge.package.db.registration.model;
 import forge.db.object.exceptions;
+import forge.db.object.snapshot;
 import forge.db.object.transaction;
 import forge.plugins.db.store.api;
 
@@ -55,6 +56,19 @@ boost::asio::awaitable<void> create_and_read(forge::plugins::db::store::store_ha
       denied = true;
    }
    FORGE_ASSERT(denied, "Native registration accepted another model with the same physical object ID");
+
+   auto changed = co_await store.begin_transaction();
+   auto objects = co_await store.objects().join(changed);
+   const auto revision = co_await store.revisions().join_initial(changed, 0U);
+   co_await objects.modify(created.id, [](auto& value) { value.bytes = 8194; });
+   co_await changed.commit();
+
+   const auto view = co_await store.begin_read();
+   const auto before = co_await store.revisions().get_before<item>(view, revision.id(), created.id, 32U, 4096U);
+   auto snapshot_objects = view.objects();
+   const auto current = co_await snapshot_objects.get(created.id);
+   FORGE_ASSERT(before && before->id == created.id && before->bytes == created.bytes && current.bytes == 8194,
+                "Installed MDBX Revision did not read the exact before-image and current value from one snapshot");
 }
 
 } // namespace package_registration

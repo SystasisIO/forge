@@ -15,13 +15,10 @@ template <typename T>
 
 template <typename T>
 [[nodiscard]] T decode(const std::vector<std::byte>& value, std::string_view description) {
-   auto packed = forge::raw::bytes{};
-   packed.reserve(value.size());
-   for (const auto byte : value) {
-      packed.push_back(std::to_integer<std::uint8_t>(byte));
-   }
+   const auto packed = std::span<const std::uint8_t>{
+      reinterpret_cast<const std::uint8_t*>(value.data()), value.size()};
    try {
-      return forge::raw::unpack<T>(packed);
+      return forge::raw::unpack_exact<T>(packed);
    } catch (const std::exception& error) {
       FORGE_THROW_EXCEPTION(exceptions::corrupt_state, "db revision record cannot be decoded",
                             forge::exceptions::ctx("record", description),

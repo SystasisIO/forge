@@ -4,6 +4,7 @@ module;
 #include <forge/exceptions/macros.hpp>
 
 #include <cstddef>
+#include <cstdint>
 #include <exception>
 #include <filesystem>
 #include <memory>
@@ -393,12 +394,29 @@ std::shared_ptr<forge::db::revision::store> revision_handle::require_store() con
    return result;
 }
 
+std::shared_ptr<forge::db::revision::store> revision_handle::require_store(const snapshot& view) const {
+   auto revisions = require_store();
+   if (view.owner_.lock() != state_) {
+      FORGE_THROW_EXCEPTION(exceptions::invalid_argument, "db store snapshot belongs to another named store");
+   }
+   return revisions;
+}
+
 boost::asio::awaitable<forge::db::revision::scope> revision_handle::join(transaction& active) const {
    active.require_named_store(name());
    if (active.object_.has_value()) {
       co_return co_await require_store()->join(*active.object_);
    }
    co_return co_await require_store()->join(active.db_transaction());
+}
+
+boost::asio::awaitable<forge::db::revision::scope> revision_handle::join_initial(transaction& active,
+                                                                                 std::uint64_t position) const {
+   active.require_named_store(name());
+   if (active.object_.has_value()) {
+      co_return co_await require_store()->join_initial(*active.object_, position);
+   }
+   co_return co_await require_store()->join_initial(active.db_transaction(), position);
 }
 
 boost::asio::awaitable<void> revision_handle::require_pristine(transaction& active) const {
@@ -553,10 +571,16 @@ boost::asio::awaitable<transaction> store_handle::begin_transaction() const {
 }
 
 boost::asio::awaitable<snapshot> store_handle::begin_read() const {
-   if (!state_) {
+   return begin_read_owned(state_);
+}
+
+boost::asio::awaitable<snapshot> store_handle::begin_read_owned(std::shared_ptr<store_handle_state> owner) {
+   if (!owner) {
       FORGE_THROW_EXCEPTION(exceptions::stopped, "db store handle is empty");
    }
-   co_return co_await state_->begin_read();
+   auto view = co_await owner->begin_read();
+   view.owner_ = owner;
+   co_return view;
 }
 
 boost::asio::awaitable<void> store_handle::create_checkpoint(std::filesystem::path destination) const {

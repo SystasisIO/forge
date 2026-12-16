@@ -53,8 +53,11 @@ For an existing layer, use `store::open_existing(driver, objects)`. It reuses th
 same exact driver/Object ownership checks and state decoder, but never creates a
 missing state record, changes a format, joins a journal/Object participant or
 writes/commits records. Missing, malformed and format-incompatible state reports
-`corrupt_state`. A valid nonempty journal is accepted; this is not a pristine-state
-check and does not validate every retained entry/delta.
+`corrupt_state`. A valid nonempty journal is accepted. If the writable session
+guarantees snapshot reads, the operation also checks the retained head. Other
+sessions read only the state record to avoid mixing two concurrent revisions.
+Normal open and join check the current head under the state lock. None of
+these operations scans the entire retained history.
 
 The noninitializing operation still requires the actual backend's record-lock
 capability, exactly like normal open. It opens one writable Core transaction for
@@ -73,6 +76,44 @@ The journal stores before-images, not after-images. A no-op transaction still
 commits an entry with zero deltas. Journal state, entries and deltas are DB
 Object system models, so they can be read and indexed through the normal
 read-only Object API while application mutation APIs cannot modify them.
+
+## Logical positions
+
+For a new journal, choose the position of its **first committed entry** when
+starting the transaction. An imported snapshot may already have application
+records in the Object store.
+
+```cpp
+auto first = co_await revisions.begin_initial_transaction(1000);
+const auto position = first.position(); // 1000
+co_await first.commit();
+auto next = co_await revisions.begin_transaction();
+co_await next.commit(); // position 1001
+```
+
+Use `join_initial(tx, position)` with an existing Core or Object transaction
+from the same driver. Initialization rejects a foreign or unknown transaction
+origin before journal attachment. Ordinary joins still accept manually wrapped
+sessions under the existing Core contract.
+The same ordering rules as `join` apply. A rollback leaves the journal eligible
+for initialization. Once committed, the initial position cannot be reset.
+Ordinary transactions advance the position once per commit, including empty
+commits. Advancing past the maximum `std::uint64_t` fails with
+`revision_overflow`.
+
+`state.position` follows the current head. Each retained `entry.position`
+records its own position. Reverting restores the parent position, including
+at a pruned boundary. Reverting the first entry clears the head and its
+position. The next ordinary transaction then starts at the original position
+with a fresh ID. For example, reverting ID 2 at position 1001 and committing
+again yields ID 3 at position 1001. Use the ID for expected-head checks and
+pruning. Positions alone cannot identify a particular state transition.
+
+Ordinary initialization keeps the v1 journal encoding and returns empty
+positions. Only explicit initialization of a fresh journal selects v2.
+Existing v1 journals stay on v1. To enable positions for existing data, restore
+the application state into a fresh store and record the known initial position.
+Upgrade all readers before enabling v2. Older readers cannot open v2 journals.
 
 ## Shared Transactions
 
@@ -97,6 +138,33 @@ the Object participant itself for Core/Blob-only revision work.
 Savepoint rollback discards the corresponding pending revision deltas. Savepoint
 release merges them into the outer revision. Generated Object IDs remain
 consumed even when their object mutations are rolled back to a savepoint.
+
+## Typed before-images
+
+Pass the Core snapshot that also supplies the caller's current Object reads.
+Revision uses that snapshot for the retention boundary, the requested revision
+and its deltas.
+
+```cpp
+auto view = co_await driver->begin_read();
+auto objects_at_view = objects.join(view);
+const auto prior = co_await revisions.get_before<account>(view, revision_id, id, 32, 4096);
+```
+
+The model must be registered with its owning Object store. Updating or erasing
+an object returns its exact typed value before the revision. Creating it
+returns an empty optional. An effective change must exist for the primary
+record. An unchanged object or unavailable revision ID raises
+`change_not_found`, a crossed prune boundary raises `revision_pruned`, an
+exhausted bound raises `lookup_limit_exceeded`, and inconsistent metadata or
+bytes raise `corrupt_state`.
+
+Supply positive limits for the full delta count and total size of encoded delta
+values, including unrelated deltas in the revision. Revision checks the count
+before reading any delta and checks each value's size before decoding it. Core
+copies at most one delta value per point read. The query also validates the
+retained successor of a non-head entry. The lookup works with both journal
+formats and needs no additional stored index.
 
 ## Revert
 

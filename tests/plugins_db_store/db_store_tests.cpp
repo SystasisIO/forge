@@ -212,9 +212,10 @@ static_assert(!std::is_abstract_v<contract_store_handle_state>);
 
 class checkpoint_store_handle_state final : public store_plugin::store_handle_state {
  public:
-   explicit checkpoint_store_handle_state(std::shared_ptr<forge::db::core::driver> driver)
-       : driver_{std::move(driver)} {}
-   [[nodiscard]] std::string name() const override { return "checkpoint"; }
+   explicit checkpoint_store_handle_state(std::shared_ptr<forge::db::core::driver> driver,
+                                          std::string name = "checkpoint")
+       : driver_{std::move(driver)}, name_{std::move(name)} {}
+   [[nodiscard]] std::string name() const override { return name_; }
    [[nodiscard]] std::shared_ptr<forge::db::core::driver> require_driver() const override { return driver_; }
    [[nodiscard]] std::shared_ptr<forge::db::object::store> require_objects() const override {
       FORGE_THROW_EXCEPTION(store_plugin::exceptions::unavailable_layer, "test store has no object layer");
@@ -227,6 +228,7 @@ class checkpoint_store_handle_state final : public store_plugin::store_handle_st
    }
  private:
    std::shared_ptr<forge::db::core::driver> driver_;
+   std::string name_;
 };
 
 forge::db::authenticated::store::config checkpoint_settings() {
@@ -3158,6 +3160,69 @@ BOOST_AUTO_TEST_CASE(store_plugin_revision_handle_reverts_prunes_and_rejects_for
    forge::asio::blocking::run(runtime, plugin.shutdown());
 }
 
+BOOST_AUTO_TEST_CASE(store_plugin_revision_handle_seeds_position_in_its_named_store) {
+   auto runtime = forge::asio::runtime{};
+   auto scheduler = forge::asio::task::scheduler{runtime};
+   auto apis = forge::api::core::registry{};
+   auto events = forge::app::event_journal{};
+   auto plugin = store_plugin::plugin{};
+   auto driver = std::make_shared<memory_driver>();
+
+   forge::asio::blocking::run(runtime, [&]() -> boost::asio::awaitable<void> {
+      auto document = forge::config::core::document{};
+      co_await plugin.configure({document, "plugins.db.store"});
+      auto provider = forge::api::core::installer{apis};
+      co_await plugin.provide(provider);
+      auto context = forge::app::plugin_context{scheduler, apis, events};
+      co_await plugin.initialize(context);
+      auto api = apis.get<store_plugin::api>(store_plugin::api::ref());
+      auto options = store_plugin::store_options{};
+      options.revision = store_plugin::revision_layer_options{};
+      options.object = store_plugin::object_layer_options{.family = forge::db::core::family{"objects.first"}};
+      co_await api->add_store("first", driver, options);
+      options.object->family = forge::db::core::family{"objects.second"};
+      co_await api->add_store("second", driver, options);
+      co_await plugin.after_initialize();
+      co_await plugin.startup();
+
+      auto first = co_await api->store("first");
+      auto second = co_await api->store("second");
+      first.objects().register_object<account_object>();
+      const auto imported = make_account(1U, "imported", 10U);
+      co_await first.objects().insert(imported);
+
+      const auto old_view = co_await first.begin_read();
+      auto foreign = co_await second.begin_transaction();
+      BOOST_CHECK_THROW(co_await first.revisions().join_initial(foreign, 100U), store_plugin::exceptions::invalid_argument);
+      co_await foreign.rollback();
+      auto active = co_await first.begin_transaction();
+      const auto revision = co_await first.revisions().join_initial(active, 100U);
+      BOOST_CHECK_EQUAL(revision.id(), 1U);
+      BOOST_CHECK(revision.position() == 100U);
+      auto objects = co_await first.objects().join(active);
+      co_await objects.modify(imported.id, [](auto& value) { value.balance = 11U; });
+      co_await active.commit();
+      BOOST_CHECK((co_await first.objects().get(forge::db::revision::state_id)).position == 100U);
+      BOOST_CHECK(!(co_await second.objects().get(forge::db::revision::state_id)).position.has_value());
+      auto source = first;
+      auto pending_view = source.begin_read();
+      source = second;
+      const auto view = co_await std::move(pending_view);
+      const auto before = co_await first.revisions().get_before<account>(view, revision.id(), imported.id, 32U, 4096U);
+      BOOST_CHECK(before == imported);
+      BOOST_CHECK_EQUAL((co_await view.objects().get(imported.id)).balance, 11U);
+      BOOST_CHECK_THROW(co_await first.revisions().get_before<account>(old_view, revision.id(), imported.id, 32U, 4096U),
+                        forge::db::revision::exceptions::change_not_found);
+      const auto other_owner = store_plugin::store_handle{
+         std::make_shared<checkpoint_store_handle_state>(driver, "first")};
+      const auto wrong_view = co_await other_owner.begin_read();
+      BOOST_CHECK_EQUAL(wrong_view.name(), view.name());
+      BOOST_CHECK_THROW(co_await first.revisions().get_before<account>(wrong_view, revision.id(), imported.id, 32U, 4096U),
+                        store_plugin::exceptions::invalid_argument);
+      co_await plugin.shutdown();
+   }());
+}
+
 BOOST_AUTO_TEST_CASE(store_plugin_authenticated_handle_shares_named_store_transaction) {
    auto runtime = forge::asio::runtime{};
    auto scheduler = forge::asio::task::scheduler{runtime};
@@ -3826,7 +3891,9 @@ BOOST_AUTO_TEST_CASE(store_plugin_existing_mdbx_rejects_missing_revision_state_w
    check_existing_mdbx_rejection(true);
 }
 
-BOOST_AUTO_TEST_CASE(store_plugin_existing_mdbx_reopens_complete_object_blob_revision_unchanged) {
+namespace {
+
+void check_existing_mdbx_revision_reopen(std::optional<std::uint64_t> initial_position) {
    auto root = root_guard{};
    const auto path = root.root / "existing-complete";
    auto content = forge::db::blob::ref<>{};
@@ -3848,7 +3915,9 @@ BOOST_AUTO_TEST_CASE(store_plugin_existing_mdbx_reopens_complete_object_blob_rev
       auto revision_id = std::uint64_t{};
       try {
          auto objects = forge::asio::blocking::run(app->runtime(), handle.objects().join(active));
-         auto revision = forge::asio::blocking::run(app->runtime(), handle.revisions().join(active));
+         const auto revision = forge::asio::blocking::run(
+             app->runtime(), initial_position ? handle.revisions().join_initial(active, *initial_position)
+                                             : handle.revisions().join(active));
          auto blobs = handle.blobs().join(active);
          revision_id = revision.id();
          content = forge::asio::blocking::run(app->runtime(), blobs.put(bytes("existing payload")));
@@ -3882,15 +3951,54 @@ BOOST_AUTO_TEST_CASE(store_plugin_existing_mdbx_reopens_complete_object_blob_rev
       auto api = app->apis().get<store_plugin::api>(store_plugin::api::ref());
       auto handle = forge::asio::blocking::run(app->runtime(), api->store("files"));
       handle.objects().register_object<file_object>();
-      const auto file = forge::asio::blocking::run(app->runtime(), handle.objects().get(file_record::id_t{7U}));
+      const auto view = forge::asio::blocking::run(app->runtime(), handle.begin_read());
+      auto objects = view.objects();
+      const auto file = forge::asio::blocking::run(app->runtime(), objects.get(file_record::id_t{7U}));
+      const auto before_create = forge::asio::blocking::run(
+          app->runtime(), handle.revisions().get_before<file_record>(view, 1U, file.id, 32U, 4096U));
+      BOOST_CHECK(!before_create.has_value());
       BOOST_TEST(file.path == "/existing.bin");
       BOOST_CHECK(file.content == content);
       BOOST_CHECK(forge::asio::blocking::run(app->runtime(), handle.blobs().get(content)) == bytes("existing payload"));
-      BOOST_CHECK(forge::asio::blocking::run(app->runtime(), handle.objects().get(forge::db::revision::state_id)) ==
-                  expected);
+      const auto reopened =
+          forge::asio::blocking::run(app->runtime(), handle.objects().get(forge::db::revision::state_id));
+      BOOST_CHECK(reopened == expected);
+      if (initial_position) {
+         BOOST_CHECK(reopened.id == forge::db::revision::state_id);
+         BOOST_CHECK_EQUAL(reopened.format_version, forge::db::revision::state::positioned_format_version);
+         BOOST_CHECK(reopened.head == 1U);
+         BOOST_CHECK(reopened.position == initial_position);
+         BOOST_CHECK(reopened.base_position == initial_position);
+         const auto entry_id = forge::db::revision::entry::id_t{1U};
+         const auto entry = forge::asio::blocking::run(app->runtime(), handle.objects().get(entry_id));
+         BOOST_CHECK(entry.id == entry_id);
+         BOOST_CHECK(entry.position == initial_position);
+
+         auto active = forge::asio::blocking::run(app->runtime(), handle.begin_transaction());
+         const auto rollback = boost::scope::scope_exit{[&] {
+            try {
+               forge::asio::blocking::run(app->runtime(), active.rollback());
+            } catch (...) {
+               std::terminate();
+            }
+         }};
+         const auto next = forge::asio::blocking::run(app->runtime(), handle.revisions().join(active));
+         BOOST_CHECK_EQUAL(next.id(), 2U);
+         BOOST_CHECK(next.position() == *initial_position + 1U);
+      }
    }
    const auto after = forge::asio::blocking::run(runtime, inspect_mdbx_layers(path, false, false));
    BOOST_CHECK(after == before);
+}
+
+} // namespace
+
+BOOST_AUTO_TEST_CASE(store_plugin_existing_mdbx_reopens_complete_object_blob_revision_unchanged) {
+   check_existing_mdbx_revision_reopen(std::nullopt);
+}
+
+BOOST_AUTO_TEST_CASE(store_plugin_existing_mdbx_reopens_positioned_revision_unchanged) {
+   check_existing_mdbx_revision_reopen(123'456U);
 }
 
 BOOST_AUTO_TEST_CASE(p2p_node_plugin_mdbx_private_peer_state_persists_across_reopen) {

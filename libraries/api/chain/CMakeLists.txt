@@ -15,6 +15,7 @@ target_link_libraries(forge_api_chain PUBLIC
    forge_chain_transaction
    forge_db_object
    forge_net_p2p
+   forge_net_p2p_identity
    PRIVATE forge_exceptions forge_log forge_raw)
 
 

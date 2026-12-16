@@ -19,6 +19,8 @@ enum class code : std::uint16_t {
    invalid_prune = 7,
    transaction_closed = 8,
    revision_pruned = 9,
+   change_not_found = 10,
+   lookup_limit_exceeded = 11,
 };
 
 FORGE_DECLARE_EXCEPTION_CATEGORY(code, "forge.db.revision")
@@ -32,5 +34,7 @@ using prune_limit_too_small = forge::exceptions::coded_exception<code, code::pru
 using invalid_prune = forge::exceptions::coded_exception<code, code::invalid_prune>;
 using transaction_closed = forge::exceptions::coded_exception<code, code::transaction_closed>;
 using revision_pruned = forge::exceptions::coded_exception<code, code::revision_pruned>;
+using change_not_found = forge::exceptions::coded_exception<code, code::change_not_found>;
+using lookup_limit_exceeded = forge::exceptions::coded_exception<code, code::lookup_limit_exceeded>;
 
 } // namespace forge::db::revision::exceptions

@@ -16,6 +16,7 @@ class transaction_impl final : public forge::db::core::transaction_participant {
    void invalidate() noexcept;
 
    [[nodiscard]] revision_id_t id() const noexcept;
+   [[nodiscard]] std::optional<std::uint64_t> position() const noexcept;
    [[nodiscard]] std::string_view name() const noexcept override;
    [[nodiscard]] bool captures_mutations() const noexcept override;
    [[nodiscard]] std::span<const forge::db::core::record_lock_claim>
@@ -67,6 +68,7 @@ class transaction_impl final : public forge::db::core::transaction_participant {
    forge::db::core::family family_;
    state state_;
    revision_id_t candidate_ = 0;
+   std::optional<std::uint64_t> position_;
    std::vector<forge::db::core::record_lock_claim> prewrite_locks_;
    std::vector<captured_delta> deltas_;
    std::map<address, std::size_t> index_;

@@ -388,7 +388,8 @@ Exchange facts do not call it and remain capability-free until Identify.
   `forge.net.p2p.resource_manager`, `forge.net.p2p.connection_gater`.
 - `forge.net.p2p.exceptions`.
 
-Target: `forge_net_p2p`.
+Use `Forge::forge_net_p2p` for the `net_p2p` component. The runtime links
+`Forge::forge_net_p2p_identity` for the identity and exception modules.
 
 Dependencies: `forge_api_core`, `forge_asio`, `forge_net_transport`,
 `forge_net_tcp`, `forge_net_quic`, `forge_net_pnet`, `forge_net_yamux`, `forge_multiformats` and
@@ -412,6 +413,33 @@ with `forge::chrono::timestamp` and import `forge.chrono.timestamp` directly.
 There is no compatibility alias or timestamp clock; acquire current time with
 `std::chrono::system_clock::now()` and explicitly cast to nanoseconds when
 constructing a timestamp. Wire encodings and signed golden records are unchanged.
+
+## Peer Identity Component
+
+The installed `net_p2p_identity` component provides the canonical public key
+and peer ID types, their multiformat encodings, certificate verification, and
+the existing typed P2P errors. Its dependencies are multiformats, Base58,
+exceptions, asymmetric cryptography, and X.509 certificate handling. A local interface can carry peer
+IDs with this component and have no transport dependency.
+
+```cmake
+find_package(Forge CONFIG REQUIRED COMPONENTS net_p2p_identity)
+target_link_libraries(consumer PRIVATE Forge::forge_net_p2p_identity)
+```
+
+```cpp
+#include <string_view>
+
+import forge.net.p2p.identity;
+
+forge::net::p2p::peer_id read_peer(std::string_view configured_peer) {
+   return forge::net::p2p::peer_id::from_string(configured_peer);
+}
+```
+
+The package test checks the libp2p Ed25519 key and peer ID encodings, the typed
+invalid-identity error, and the link and module dependencies of the installed
+target.
 
 ## Production Network Direction
 

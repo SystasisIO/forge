@@ -610,6 +610,13 @@ DB Object reads are intentionally available for diagnostics, APIs and tooling:
 - page through delta metadata;
 - expose revision health and retention status.
 
+`revision::store::get_before<Model>` reads a registered application's primary
+record before one effective change. It uses the caller's Core snapshot and
+checks retention, the adjacent catalog entry and the exact delta range. Callers
+set the maximum count and encoded byte total for that range. The current value
+may be read from an Object view of the same snapshot. No extra journal record
+or storage index is needed.
+
 Control remains on `revision::store` because it must enforce:
 
 - head continuity;
@@ -656,6 +663,8 @@ DB Revision requires typed exceptions for at least:
 - stale parent or stale head;
 - requested revision is not the active head;
 - requested revision was pruned;
+- no effective change exists for the requested typed object;
+- a requested before-image lookup exceeds its bounds;
 - revision ID overflow;
 - recursive capture attempt;
 - prepare failure;
@@ -710,6 +719,31 @@ revision writers or document a single-writer deployment requirement.
 
 No storage format is declared stable until golden fixtures and reopen tests are
 committed.
+
+### Optional v2 positions
+
+The [position API](../../libraries/db/revision/README.md#logical-positions)
+adds a logical coordinate independent of the committed ID sequence.
+Choosing a starting position requires the initial v1 state and an empty
+revision journal under the writer lock. Application records may already
+exist. The first entry and the version change commit atomically. Existing
+histories cannot be assigned positions from IDs, which may have gaps.
+
+In v2, `entry.parent` still refers to an ID. Each entry has a position and
+`state.position` is present exactly when a head exists. Before any pruning,
+`state.base_position` holds the initial position, including zero. Each
+successful prune batch advances the baseline ID and its position together.
+This permits a revert to the baseline even after its entry was discarded.
+The stored baseline does not make discarded entries available for reads.
+Neither the delta layout nor the ID-based prune and revert arguments change.
+
+The v2 state appends the optional head position and baseline position to
+the v1 fields. A v2 entry encodes its ID, parent, a reserved marker, the
+first delta ID, the delta count and the position, in that order. The marker
+is the maximum unsigned 64-bit value. It cannot begin a valid v1 delta range
+because the exclusive end must fit in the same type and empty ranges start
+at zero. This lets a reader decode one entry inside a sequence without
+looking at bytes belonging to the following entry.
 
 ## Non-Goals
 

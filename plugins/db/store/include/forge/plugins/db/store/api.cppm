@@ -97,9 +97,12 @@ class snapshot {
    std::string store_name_;
    std::optional<forge::db::object::snapshot> objects_;
    std::optional<forge::db::blob::snapshot> blobs_;
+   std::weak_ptr<store_handle_state> owner_;
 
+   friend class store_handle;
    friend class store_handle_state;
    friend class authenticated_handle;
+   friend class revision_handle;
 };
 
 class transaction {
@@ -362,6 +365,22 @@ class revision_handle {
    boost::asio::awaitable<void> require_pristine(transaction& active) const;
 
    boost::asio::awaitable<forge::db::revision::scope> join(transaction& active) const;
+   // Enable a logical position on the first committed revision of this named store.
+   boost::asio::awaitable<forge::db::revision::scope> join_initial(transaction& active, std::uint64_t position) const;
+
+   /**
+    * Read the model before its effective change using a snapshot of this named store.
+    * The bounds cover the retained revision's encoded deltas. An empty result denotes
+    * a creation. Lookup failures retain their Forge Revision error codes.
+    */
+   template <forge::db::object::application_object_value Model>
+   [[nodiscard]] boost::asio::awaitable<std::optional<Model>>
+   get_before(snapshot view, forge::db::revision::revision_id_t revision, typename Model::id_t id,
+              std::uint64_t max_deltas, std::size_t max_bytes) const {
+      auto operation = require_store(view)->get_before<Model>(view.active_, revision, id, max_deltas, max_bytes);
+      return get_before_owned(state_, std::move(view), std::move(operation));
+   }
+
    boost::asio::awaitable<void> revert(transaction& active, forge::db::revision::revision_id_t expected_head) const;
    boost::asio::awaitable<forge::db::revision::prune_result>
    prune_through(transaction& active, forge::db::revision::revision_id_t inclusive_boundary,
@@ -369,6 +388,17 @@ class revision_handle {
 
  private:
    [[nodiscard]] std::shared_ptr<forge::db::revision::store> require_store() const;
+   [[nodiscard]] std::shared_ptr<forge::db::revision::store> require_store(const snapshot& view) const;
+
+   template <typename Model>
+   static boost::asio::awaitable<std::optional<Model>>
+   get_before_owned(std::shared_ptr<store_handle_state> owner, snapshot view,
+                    boost::asio::awaitable<std::optional<Model>> operation) {
+      // Pin the named owner and its coherent snapshot across deferred execution.
+      (void)owner;
+      (void)view;
+      co_return co_await std::move(operation);
+   }
 
    std::shared_ptr<store_handle_state> state_;
 
@@ -456,6 +486,7 @@ class store_handle {
    [[nodiscard]] authenticated_handle authenticated(forge::db::authenticated::store::config settings) const;
 
  private:
+   static boost::asio::awaitable<snapshot> begin_read_owned(std::shared_ptr<store_handle_state> owner);
    static boost::asio::awaitable<closed_store> close_owned(std::shared_ptr<store_handle_state>);
    [[nodiscard]] std::shared_ptr<forge::db::core::driver> require_driver() const;
 

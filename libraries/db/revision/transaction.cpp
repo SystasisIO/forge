@@ -15,13 +15,20 @@ import forge.log.logger;
 
 namespace forge::db::revision {
 
-scope::scope(revision_id_t candidate) : candidate_{candidate} {}
+scope::scope(revision_id_t candidate) : scope{candidate, std::nullopt} {}
+
+scope::scope(revision_id_t candidate, std::optional<std::uint64_t> position)
+    : candidate_{candidate}, position_{position} {}
 
 revision_id_t scope::id() const {
    if (!candidate_) {
       FORGE_THROW_EXCEPTION(exceptions::transaction_closed, "db revision scope is closed");
    }
    return *candidate_;
+}
+
+std::optional<std::uint64_t> scope::position() const noexcept {
+   return position_;
 }
 
 transaction::transaction(forge::db::core::transaction active, scope joined)
@@ -36,6 +43,10 @@ forge::db::core::transaction& transaction::db_transaction() {
 
 revision_id_t transaction::id() const {
    return scope_.id();
+}
+
+std::optional<std::uint64_t> transaction::position() const noexcept {
+   return scope_.position();
 }
 
 boost::asio::awaitable<void> transaction::commit() {

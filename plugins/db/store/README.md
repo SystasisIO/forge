@@ -306,6 +306,13 @@ plugin transaction. `revisions().revert(tx, head)` and
 `revisions().prune_through(tx, boundary, limits)` likewise operate only on a
 transaction created by the same named store.
 
+On the first revision of a fresh journal, use
+`co_await store.revisions().join_initial(tx, position)` to select
+[logical positions](../../../libraries/db/revision/README.md#logical-positions).
+The returned scope exposes the candidate through `position()`. Use ordinary
+`join(tx)` for later transactions. The named store still validates the
+transaction owner, and the caller still commits or rolls back the transaction.
+
 When the named store has an Object layer, `begin_transaction()` reserves that
 layer's writer lane. `objects().join(tx)` reuses the already attached Object
 participant. The first `blobs().join(tx)` attaches Blob state to the same Core
@@ -437,6 +444,13 @@ mutation or commit capability. Use it for raw records instead of opening a write
 transaction merely to perform a lookup. Reads stay isolated from a concurrent
 writer and from commits made after the snapshot opened; an empty snapshot reports
 the Core `transaction_closed` error. Release the snapshot before unrelated I/O.
+
+`store.revisions().get_before<Model>(view, revision_id, id, max_deltas,
+max_bytes)` takes a view from the same named store handle. It forwards that
+view's Core snapshot to [DB Revision](../../../libraries/db/revision/README.md#typed-before-images).
+The optional is empty for a creation. Revision keeps its own error categories
+for absence, pruning, exhausted lookup bounds and corrupt data. The operation
+retains the named store and coherent view through deferred execution.
 
 The Object handle forwards ranked index operations without creating plugin
 state or a second transaction boundary. The same descriptor can be queried

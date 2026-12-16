@@ -19,10 +19,12 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <limits>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -46,6 +48,7 @@ import forge.db.revision.exceptions;
 import forge.db.revision.store;
 import forge.db.revision.types;
 import forge.db.ids.object_id;
+import forge.raw.datastream;
 import forge.raw.raw;
 
 namespace {
@@ -69,6 +72,13 @@ std::string text(const std::vector<std::byte>& value) {
 
 forge::db::core::record_key key(std::string value) {
    return forge::db::core::record_key{bytes(std::move(value))};
+}
+
+template <typename... Value> std::vector<std::byte> pack_record(const Value&... value) {
+   auto stream = forge::datastream<std::vector<std::uint8_t>>{};
+   forge::raw::pack(stream, value...);
+   const auto view = std::as_bytes(std::span{stream.storage()});
+   return {view.begin(), view.end()};
 }
 
 bool starts_with(const forge::db::core::record_key& value, const forge::db::core::record_key& prefix) {
@@ -389,6 +399,13 @@ struct account : forge::db::object::object<account, 1, 1> {
    std::string name;
 
    bool operator==(const account&) const = default;
+
+   template <typename Stream> friend void raw_unpack(Stream& stream, account& value) {
+      forge::raw::unpack(stream, value.id, value.name);
+      if (value.name.empty()) {
+         throw std::invalid_argument{"account name is empty"};
+      }
+   }
 };
 
 BOOST_DESCRIBE_STRUCT(account, (forge::db::object::object<account, 1, 1>), (name))
@@ -766,6 +783,684 @@ BOOST_AUTO_TEST_CASE(db_revision_rollback_reuses_candidate_and_commits_noop_revi
       BOOST_CHECK_EQUAL(*current.head, 1U);
       BOOST_CHECK_EQUAL(current.next_revision, 2U);
       co_return;
+   }());
+}
+
+BOOST_AUTO_TEST_CASE(db_revision_ordinary_join_keeps_legacy_state_and_entry_bytes) {
+   auto runtime = forge::asio::runtime{};
+   forge::asio::blocking::run(runtime, []() -> boost::asio::awaitable<void> {
+      auto storage = std::make_shared<memory_state>();
+      auto env = co_await open_environment(storage);
+      auto active = co_await env.driver->begin_transaction();
+      const auto joined = co_await env.revisions.join(active);
+      BOOST_CHECK_EQUAL(joined.id(), 1U);
+      BOOST_CHECK(!joined.position().has_value());
+      co_await active.commit();
+
+      const auto state_id = forge::db::revision::state_id;
+      const auto entry_id = forge::db::revision::entry::id_t{1U};
+      const auto state_key = forge::db::object::system::access::record_key(forge::db::ids::to_object_id(state_id));
+      const auto entry_key = forge::db::object::system::access::record_key(forge::db::ids::to_object_id(entry_id));
+      const auto state = co_await read_record(env.driver, env.objects.family(), state_key);
+      const auto entry = co_await read_record(env.driver, env.objects.family(), entry_key);
+      BOOST_REQUIRE(state.has_value());
+      BOOST_REQUIRE(entry.has_value());
+      BOOST_CHECK(*state == pack_record(state_id, std::uint32_t{1U}, std::uint64_t{2U},
+                                        std::optional<std::uint64_t>{1U}, std::uint64_t{0U}, std::uint64_t{1U},
+                                        std::uint64_t{1U}));
+      BOOST_CHECK(*entry == pack_record(entry_id, std::optional<std::uint64_t>{}, std::uint64_t{0U}, std::uint64_t{0U}));
+      BOOST_CHECK(!(co_await env.objects.get(state_id)).position.has_value());
+      BOOST_CHECK(!(co_await env.objects.get(entry_id)).position.has_value());
+
+      const auto before = records_of(storage);
+      auto reseed = co_await env.driver->begin_transaction();
+      BOOST_CHECK_THROW(co_await env.revisions.join_initial(reseed, 0U),
+                        forge::db::revision::exceptions::unsupported_operation);
+      co_await reseed.rollback();
+      BOOST_CHECK(records_of(storage) == before);
+   }());
+}
+
+BOOST_AUTO_TEST_CASE(db_revision_reads_typed_before_images_in_legacy_and_positioned_snapshots) {
+   auto runtime = forge::asio::runtime{};
+   forge::asio::blocking::run(runtime, []() -> boost::asio::awaitable<void> {
+      using db_revision_tests::account;
+      using forge::db::revision::exceptions::change_not_found;
+      using forge::db::revision::exceptions::lookup_limit_exceeded;
+      for (const auto positioned : {false, true}) {
+         auto env = co_await open_environment();
+         env.objects.register_object<db_revision_tests::account_object>();
+         auto original = account{};
+         original.id = account::id_t{3U};
+         original.name = "original";
+
+         auto first = co_await env.driver->begin_transaction();
+         auto initial_objects = co_await env.objects.join(first);
+         const auto initial = co_await (positioned ? env.revisions.join_initial(initial_objects, 0U)
+                                                   : env.revisions.join(initial_objects));
+         const auto first_id = initial.id();
+         co_await initial_objects.insert(original);
+         co_await first.commit();
+         const auto created = co_await env.driver->begin_read();
+         BOOST_CHECK(!(co_await env.revisions.get_before<account>(created, first_id, original.id, 32U, 4096U)));
+
+         auto update = co_await env.driver->begin_transaction();
+         auto updated_objects = co_await env.objects.join(update);
+         const auto update_id = (co_await env.revisions.join(updated_objects)).id();
+         const auto primary = forge::db::object::system::access::record_key(forge::db::ids::to_object_id(original.id));
+         co_await update.put(forge::db::core::family{"unrelated"}, primary, bytes("other family"));
+         co_await updated_objects.modify(original.id, [](auto& row) { row.name = "intermediate"; });
+         co_await updated_objects.modify(original.id, [](auto& row) { row.name = "updated"; });
+         co_await update.commit();
+         BOOST_CHECK_THROW(co_await env.revisions.get_before<account>(created, update_id, original.id, 32U, 4096U),
+                           change_not_found);
+
+         const auto updated = co_await env.driver->begin_read();
+         BOOST_CHECK((co_await env.revisions.get_before<account>(updated, update_id, original.id, 32U, 4096U)) ==
+                     original);
+         BOOST_CHECK_THROW(
+             co_await env.revisions.get_before<account>(updated, update_id, account::id_t{4U}, 32U, 4096U),
+             change_not_found);
+         BOOST_CHECK_THROW(co_await env.revisions.get_before<account>(updated, update_id, original.id, 1U, 4096U),
+                           lookup_limit_exceeded);
+         BOOST_CHECK_THROW(co_await env.revisions.get_before<account>(updated, update_id, original.id, 32U, 1U),
+                           lookup_limit_exceeded);
+         BOOST_CHECK_THROW(co_await env.revisions.get_before<db_revision_tests::usage>(
+                               updated, update_id, db_revision_tests::usage::id_t{3U}, 32U, 4096U),
+                           forge::db::object::exceptions::unregistered_object);
+
+         auto remove = co_await env.driver->begin_transaction();
+         auto removal_objects = co_await env.objects.join(remove);
+         const auto remove_id = (co_await env.revisions.join(removal_objects)).id();
+         co_await removal_objects.erase(original.id);
+         co_await remove.commit();
+         const auto removed = co_await env.driver->begin_read();
+         const auto before = co_await env.revisions.get_before<account>(removed, remove_id, original.id, 32U, 4096U);
+         BOOST_REQUIRE(before);
+         BOOST_CHECK_EQUAL(before->name, "updated");
+
+         auto revert = co_await env.driver->begin_transaction();
+         co_await env.revisions.revert(revert, remove_id);
+         co_await revert.commit();
+         auto noop = co_await env.revisions.begin_transaction();
+         const auto noop_id = noop.id();
+         co_await noop.commit();
+         const auto after_revert = co_await env.driver->begin_read();
+         BOOST_CHECK_THROW(co_await env.revisions.get_before<account>(after_revert, remove_id, original.id, 32U, 4096U),
+                           change_not_found);
+         BOOST_CHECK_THROW(co_await env.revisions.get_before<account>(after_revert, noop_id, original.id, 32U, 4096U),
+                           change_not_found);
+
+         auto prune = co_await env.driver->begin_transaction();
+         const auto pruned = co_await env.revisions.prune_through(
+             prune, first_id, {.max_revisions = 1U, .max_deltas = 32U});
+         BOOST_REQUIRE(pruned.complete);
+         co_await prune.commit();
+         const auto after_prune = co_await env.driver->begin_read();
+         BOOST_CHECK_THROW(co_await env.revisions.get_before<account>(after_prune, first_id, original.id, 32U, 4096U),
+                           forge::db::revision::exceptions::revision_pruned);
+         BOOST_CHECK(!(co_await env.revisions.get_before<account>(created, first_id, original.id, 32U, 4096U)));
+         BOOST_CHECK((co_await env.revisions.get_before<account>(after_prune, update_id, original.id, 32U, 4096U)) ==
+                     original);
+      }
+   }());
+}
+
+BOOST_AUTO_TEST_CASE(db_revision_before_image_checks_origin_and_journal_integrity) {
+   auto runtime = forge::asio::runtime{};
+   forge::asio::blocking::run(runtime, []() -> boost::asio::awaitable<void> {
+      using db_revision_tests::account;
+      using forge::db::revision::delta;
+      using forge::db::revision::entry;
+      using forge::db::revision::exceptions::corrupt_state;
+      using forge::db::revision::exceptions::invalid_store;
+      auto env = co_await open_environment();
+      env.objects.register_object<db_revision_tests::account_object>();
+      auto original = account{};
+      original.id = account::id_t{8U};
+      original.name = "previous";
+      co_await env.objects.insert(original);
+      auto update = co_await env.driver->begin_transaction();
+      auto objects = co_await env.objects.join(update);
+      const auto revision_id = (co_await env.revisions.join(objects)).id();
+      co_await objects.modify(original.id, [](auto& row) { row.name = "current"; });
+      co_await update.commit();
+      auto valid = co_await env.driver->begin_read();
+
+      auto other_driver = std::make_shared<memory_driver>(std::make_shared<memory_state>());
+      const auto foreign = co_await other_driver->begin_read();
+      BOOST_CHECK_THROW(co_await env.revisions.get_before<account>(foreign, revision_id, original.id, 32U, 4096U),
+                        invalid_store);
+      BOOST_CHECK_THROW(co_await env.revisions.get_before<account>({}, revision_id, original.id, 32U, 4096U),
+                        invalid_store);
+
+      const auto revision = co_await env.objects.get(entry::id_t{revision_id});
+      const auto target = forge::db::object::system::access::record_key(forge::db::ids::to_object_id(original.id));
+      const auto family = env.objects.family();
+      auto primary = std::optional<delta>{};
+      for (auto ordinal = std::uint64_t{0}; ordinal < revision.delta_count; ++ordinal) {
+         auto candidate = co_await env.objects.get(delta::id_t{revision.first_delta + ordinal});
+         if (candidate.family == family.name && candidate.key == target.bytes()) {
+            primary = std::move(candidate);
+            break;
+         }
+      }
+      BOOST_REQUIRE(primary && primary->before);
+      BOOST_REQUIRE_GT(revision.delta_count, 1U);
+
+      auto reject_delta = [&](const delta& replacement) -> boost::asio::awaitable<void> {
+         const auto address = forge::db::object::system::access::record_key(
+             forge::db::ids::to_object_id(replacement.id));
+         co_await seed_record(env.driver, family, address, pack_record(replacement));
+         const auto corrupt = co_await env.driver->begin_read();
+         BOOST_CHECK_THROW(co_await env.revisions.get_before<account>(corrupt, revision_id, original.id, 32U, 4096U),
+                           corrupt_state);
+         const auto unchanged = co_await valid.get(family, address);
+         BOOST_REQUIRE(unchanged);
+         co_await seed_record(env.driver, family, address, *unchanged);
+      };
+
+      auto malformed = *primary;
+      malformed.before->push_back(std::byte{});
+      co_await reject_delta(malformed);
+      auto invalid_name = original;
+      invalid_name.name.clear();
+      malformed.before = pack_record(invalid_name);
+      co_await reject_delta(malformed);
+      auto different_object = original;
+      different_object.id = account::id_t{9U};
+      malformed.before = pack_record(different_object);
+      co_await reject_delta(malformed);
+      malformed = *primary;
+      ++malformed.ordinal;
+      co_await reject_delta(malformed);
+      auto duplicate = *primary;
+      duplicate.ordinal = primary->ordinal == 0U ? 1U : 0U;
+      duplicate.id = delta::id_t{revision.first_delta + duplicate.ordinal};
+      co_await reject_delta(duplicate);
+      const auto before = co_await env.revisions.get_before<account>(valid, revision_id, original.id, 32U, 4096U);
+      BOOST_CHECK(before == original);
+
+      auto tail = co_await env.revisions.begin_transaction();
+      const auto tail_id = entry::id_t{tail.id()};
+      co_await tail.commit();
+      auto broken_link = co_await env.objects.get(tail_id);
+      broken_link.parent.reset();
+      co_await seed_record(env.driver, family,
+                           forge::db::object::system::access::record_key(forge::db::ids::to_object_id(tail_id)),
+                           pack_record(broken_link));
+      const auto orphaned = co_await env.driver->begin_read();
+      BOOST_CHECK_THROW(co_await env.revisions.get_before<account>(orphaned, revision_id, original.id, 32U, 4096U),
+                        corrupt_state);
+   }());
+}
+
+BOOST_AUTO_TEST_CASE(db_revision_entry_codec_preserves_nested_legacy_and_positioned_entries) {
+   auto first = forge::db::revision::entry{};
+   first.id = forge::db::revision::entry::id_t{1U};
+   auto second = forge::db::revision::entry{};
+   second.id = forge::db::revision::entry::id_t{2U};
+   second.parent = 1U;
+   second.first_delta = 7U;
+   second.delta_count = 3U;
+   using entries = std::vector<forge::db::revision::entry>;
+   const auto legacy = entries{first, second};
+   BOOST_CHECK(forge::raw::unpack_exact<entries>(forge::raw::pack(legacy)) == legacy);
+
+   first.position = 0U;
+   const auto mixed = entries{first, second};
+   BOOST_CHECK(forge::raw::unpack_exact<entries>(forge::raw::pack(mixed)) == mixed);
+   second.position = 1U;
+   const auto positioned = entries{first, second};
+   BOOST_CHECK(forge::raw::unpack_exact<entries>(forge::raw::pack(positioned)) == positioned);
+}
+
+BOOST_AUTO_TEST_CASE(db_revision_position_zero_survives_savepoint_and_full_revert) {
+   auto runtime = forge::asio::runtime{};
+   forge::asio::blocking::run(runtime, []() -> boost::asio::awaitable<void> {
+      auto storage = std::make_shared<memory_state>();
+      auto env = co_await open_environment(storage);
+      const auto records = forge::db::core::family{"records"};
+      env.objects.register_object<db_revision_tests::account_object>();
+      auto imported = db_revision_tests::account{};
+      imported.id = db_revision_tests::account::id_t{4U};
+      imported.name = "imported";
+      co_await env.objects.insert(imported);
+      const auto before = records_of(storage);
+      auto discarded = co_await env.revisions.begin_initial_transaction(99U);
+      BOOST_CHECK_EQUAL(discarded.id(), 1U);
+      BOOST_CHECK(discarded.position() == 99U);
+      co_await discarded.db_transaction().put(records, key("item"), bytes("discarded"));
+      co_await discarded.rollback();
+      BOOST_CHECK(records_of(storage) == before);
+
+      auto active = co_await env.objects.begin_transaction();
+      const auto first = co_await env.revisions.join_initial(active, 0U);
+      BOOST_CHECK_EQUAL(first.id(), 1U);
+      BOOST_CHECK(first.position() == 0U);
+      auto& core = active.db_transaction();
+      co_await core.put(records, key("item"), bytes("kept"));
+      const auto savepoint = co_await core.create_savepoint();
+      co_await core.put(records, key("item"), bytes("discarded"));
+      co_await core.rollback_to_savepoint(savepoint);
+      const auto released = co_await core.create_savepoint();
+      co_await core.put(records, key("released"), bytes("kept"));
+      co_await core.release_savepoint(released);
+      BOOST_CHECK(first.position() == 0U);
+      co_await active.commit();
+      const auto state_id = forge::db::revision::state_id;
+      const auto entry_id = forge::db::revision::entry::id_t{1U};
+      const auto state_key = forge::db::object::system::access::record_key(forge::db::ids::to_object_id(state_id));
+      const auto entry_key = forge::db::object::system::access::record_key(forge::db::ids::to_object_id(entry_id));
+      const auto present_zero = std::optional<std::uint64_t>{0U};
+      const auto absent = std::optional<std::uint64_t>{};
+      auto current = co_await env.objects.get(state_id);
+      BOOST_CHECK_EQUAL(current.format_version, 2U);
+      BOOST_CHECK(current.position == 0U);
+      BOOST_CHECK(current.base_position == 0U);
+      BOOST_CHECK((co_await env.objects.get(entry_id)).position == 0U);
+      const auto expected_state = pack_record(state_id, std::uint32_t{2U}, std::uint64_t{2U},
+                                              std::optional<std::uint64_t>{1U}, std::uint64_t{0U}, std::uint64_t{1U},
+                                              std::uint64_t{3U}, present_zero, present_zero);
+      const auto expected_entry = pack_record(entry_id, absent, std::numeric_limits<std::uint64_t>::max(),
+                                              std::uint64_t{1U}, std::uint64_t{2U}, std::uint64_t{0U});
+      BOOST_CHECK((co_await read_record(env.driver, env.objects.family(), state_key)) == expected_state);
+      BOOST_CHECK((co_await read_record(env.driver, env.objects.family(), entry_key)) == expected_entry);
+      const auto kept = co_await read_record(env.driver, records, key("item"));
+      BOOST_REQUIRE(kept.has_value());
+      BOOST_CHECK_EQUAL(text(*kept), "kept");
+      BOOST_CHECK((co_await read_record(env.driver, records, key("released"))).has_value());
+
+      auto revert = co_await env.driver->begin_transaction();
+      co_await env.revisions.revert(revert, first.id());
+      co_await revert.commit();
+      current = co_await env.objects.get(state_id);
+      BOOST_CHECK_EQUAL(current.format_version, 2U);
+      BOOST_CHECK(!current.head.has_value());
+      BOOST_CHECK(!current.position.has_value());
+      BOOST_CHECK(current.base_position == 0U);
+      const auto expected_empty_state = pack_record(state_id, std::uint32_t{2U}, std::uint64_t{2U}, absent,
+                                                    std::uint64_t{0U}, std::uint64_t{2U}, std::uint64_t{3U},
+                                                    absent, present_zero);
+      BOOST_CHECK((co_await read_record(env.driver, env.objects.family(), state_key)) == expected_empty_state);
+      BOOST_CHECK(!(co_await read_record(env.driver, records, key("item"))).has_value());
+      BOOST_CHECK(!(co_await read_record(env.driver, records, key("released"))).has_value());
+      BOOST_CHECK((co_await env.objects.get(imported.id)) == imported);
+      BOOST_CHECK_THROW(co_await env.revisions.begin_initial_transaction(99U),
+                        forge::db::revision::exceptions::unsupported_operation);
+
+      auto replacement = co_await env.revisions.begin_transaction();
+      BOOST_CHECK_EQUAL(replacement.id(), 2U);
+      BOOST_CHECK(replacement.position() == 0U);
+      co_await replacement.commit();
+   }());
+}
+
+BOOST_AUTO_TEST_CASE(db_revision_position_follows_replacements_and_pruned_head_across_reopen) {
+   auto runtime = forge::asio::runtime{};
+   forge::asio::blocking::run(runtime, []() -> boost::asio::awaitable<void> {
+      auto env = co_await open_environment();
+      constexpr auto initial_position = std::uint64_t{4'000'000'000'000U};
+      auto initial = co_await env.driver->begin_transaction();
+      const auto first = co_await env.revisions.join_initial(initial, initial_position);
+      BOOST_CHECK(first.position() == initial_position);
+      co_await initial.commit();
+
+      auto second = co_await env.revisions.begin_transaction();
+      BOOST_CHECK(second.position() == initial_position + 1U);
+      co_await second.commit();
+      auto third = co_await env.revisions.begin_transaction();
+      BOOST_CHECK(third.position() == initial_position + 2U);
+      co_await third.commit();
+
+      auto revert = co_await env.driver->begin_transaction();
+      co_await env.revisions.revert(revert, third.id());
+      co_await revert.commit();
+      auto state = co_await env.objects.get(forge::db::revision::state_id);
+      BOOST_CHECK(state.head == second.id());
+      BOOST_CHECK(state.position == second.position());
+
+      auto replacement = co_await env.revisions.begin_transaction();
+      BOOST_CHECK_EQUAL(replacement.id(), third.id() + 1U);
+      BOOST_CHECK(replacement.position() == third.position());
+      co_await replacement.commit();
+      auto stale = co_await env.driver->begin_transaction();
+      BOOST_CHECK_THROW(co_await env.revisions.revert(stale, third.id()), forge::db::revision::exceptions::stale_head);
+      co_await stale.rollback();
+
+      auto prune = co_await env.driver->begin_transaction();
+      const auto removed =
+          co_await env.revisions.prune_through(prune, second.id(), {.max_revisions = 2U, .max_deltas = 1U});
+      BOOST_CHECK(removed.complete);
+      BOOST_CHECK_EQUAL(removed.revisions_pruned, 2U);
+      co_await prune.commit();
+      BOOST_CHECK(!(co_await env.objects.find(forge::db::revision::entry::id_t{second.id()})).has_value());
+
+      auto to_baseline = co_await env.driver->begin_transaction();
+      co_await env.revisions.revert(to_baseline, replacement.id());
+      co_await to_baseline.commit();
+      state = co_await env.objects.get(forge::db::revision::state_id);
+      BOOST_CHECK_EQUAL(state.prune_baseline, second.id());
+      BOOST_CHECK(state.head == second.id());
+      BOOST_CHECK(state.position == second.position());
+      BOOST_CHECK(state.base_position == second.position());
+
+      auto reopened = co_await forge::db::revision::store::open_existing(env.driver, env.objects);
+      auto pruned = co_await env.driver->begin_transaction();
+      BOOST_CHECK_THROW(co_await reopened.revert(pruned, second.id()), forge::db::revision::exceptions::revision_pruned);
+      co_await pruned.rollback();
+      auto next = co_await reopened.begin_transaction();
+      BOOST_CHECK_EQUAL(next.id(), replacement.id() + 1U);
+      BOOST_CHECK(next.position() == initial_position + 2U);
+      co_await next.commit();
+      BOOST_CHECK((co_await env.objects.get(forge::db::revision::entry::id_t{next.id()})).position == next.position());
+   }());
+}
+
+BOOST_AUTO_TEST_CASE(db_revision_position_overflow_leaves_committed_head_unchanged) {
+   auto runtime = forge::asio::runtime{};
+   forge::asio::blocking::run(runtime, []() -> boost::asio::awaitable<void> {
+      auto storage = std::make_shared<memory_state>();
+      auto env = co_await open_environment(storage);
+      constexpr auto maximum_position = std::numeric_limits<std::uint64_t>::max();
+      auto initial = co_await env.revisions.begin_initial_transaction(maximum_position - 1U);
+      BOOST_CHECK(initial.position() == maximum_position - 1U);
+      co_await initial.commit();
+      auto last = co_await env.revisions.begin_transaction();
+      BOOST_CHECK(last.position() == maximum_position);
+      co_await last.commit();
+
+      const auto before = records_of(storage);
+      BOOST_CHECK_THROW(co_await env.revisions.begin_transaction(), forge::db::revision::exceptions::revision_overflow);
+      BOOST_CHECK(records_of(storage) == before);
+      const auto state = co_await env.objects.get(forge::db::revision::state_id);
+      BOOST_CHECK(state.head == last.id());
+      BOOST_CHECK(state.position == maximum_position);
+      BOOST_CHECK_EQUAL(state.next_revision, last.id() + 1U);
+   }());
+}
+
+BOOST_AUTO_TEST_CASE(db_revision_position_rejects_mixed_entries_and_truncated_state) {
+   auto runtime = forge::asio::runtime{};
+   forge::asio::blocking::run(runtime, []() -> boost::asio::awaitable<void> {
+      auto storage = std::make_shared<memory_state>();
+      auto env = co_await open_environment(storage);
+      const auto records = forge::db::core::family{"records"};
+      auto initial = co_await env.revisions.begin_initial_transaction(41U);
+      co_await initial.commit();
+      auto parent = co_await env.revisions.begin_transaction();
+      co_await parent.db_transaction().put(records, key("item"), bytes("previous"));
+      co_await parent.commit();
+      auto head = co_await env.revisions.begin_transaction();
+      co_await head.db_transaction().put(records, key("item"), bytes("current"));
+      co_await head.commit();
+      auto prune = co_await env.driver->begin_transaction();
+      const auto removed =
+          co_await env.revisions.prune_through(prune, initial.id(), {.max_revisions = 1U, .max_deltas = 1U});
+      BOOST_CHECK(removed.complete);
+      co_await prune.commit();
+
+      for (const auto id : {parent.id(), head.id()}) {
+         const auto entry_id = forge::db::revision::entry::id_t{id};
+         const auto entry_key = forge::db::object::system::access::record_key(forge::db::ids::to_object_id(entry_id));
+         const auto entry = co_await env.objects.get(entry_id);
+         const auto invalid_positions = std::array{std::optional<std::uint64_t>{}, std::optional<std::uint64_t>{40U}};
+         for (const auto position : invalid_positions) {
+            auto invalid = entry;
+            invalid.position = position;
+            co_await seed_record(env.driver, env.objects.family(), entry_key, pack_record(invalid));
+            const auto before = records_of(storage);
+            auto revert = co_await env.driver->begin_transaction();
+            BOOST_CHECK_THROW(co_await env.revisions.revert(revert, head.id()),
+                              forge::db::revision::exceptions::corrupt_state);
+            co_await revert.rollback();
+            BOOST_CHECK(records_of(storage) == before);
+         }
+         co_await seed_record(env.driver, env.objects.family(), entry_key, pack_record(entry));
+      }
+
+      const auto state_key = forge::db::object::system::access::record_key(
+          forge::db::ids::to_object_id(forge::db::revision::state_id));
+      auto encoded = co_await read_record(env.driver, env.objects.family(), state_key);
+      BOOST_REQUIRE(encoded.has_value());
+      BOOST_REQUIRE(!encoded->empty());
+      encoded->pop_back();
+      co_await seed_record(env.driver, env.objects.family(), state_key, std::move(*encoded));
+      const auto before = records_of(storage);
+      BOOST_CHECK_THROW(co_await forge::db::revision::store::open_existing(env.driver, env.objects),
+                        forge::db::revision::exceptions::corrupt_state);
+      BOOST_CHECK(records_of(storage) == before);
+   }());
+}
+
+BOOST_AUTO_TEST_CASE(db_revision_position_seed_rejects_an_orphaned_journal_record) {
+   auto runtime = forge::asio::runtime{};
+   forge::asio::blocking::run(runtime, []() -> boost::asio::awaitable<void> {
+      auto storage = std::make_shared<memory_state>();
+      auto env = co_await open_environment(storage);
+      const auto orphan = forge::db::revision::delta::id_t{std::numeric_limits<std::uint64_t>::max()};
+      const auto record = forge::db::object::system::access::record_key(forge::db::ids::to_object_id(orphan));
+      co_await seed_record(env.driver, env.objects.family(), record, bytes("orphan"));
+      const auto before = records_of(storage);
+      BOOST_CHECK_THROW(co_await env.revisions.begin_initial_transaction(0U),
+                        forge::db::revision::exceptions::corrupt_state);
+      BOOST_CHECK(records_of(storage) == before);
+   }());
+}
+
+BOOST_AUTO_TEST_CASE(db_revision_position_seed_rejects_a_foreign_core_before_attachment) {
+   auto runtime = forge::asio::runtime{};
+   forge::asio::blocking::run(runtime, []() -> boost::asio::awaitable<void> {
+      auto local_storage = std::make_shared<memory_state>();
+      auto foreign_storage = std::make_shared<memory_state>();
+      auto local = co_await open_environment(local_storage);
+      auto foreign = co_await open_environment(foreign_storage);
+      BOOST_CHECK_EQUAL(local.objects.family().name, foreign.objects.family().name);
+
+      const auto local_before = records_of(local_storage);
+      const auto foreign_before = records_of(foreign_storage);
+      const auto local_calls = logical_calls(local_storage);
+      const auto foreign_calls = logical_calls(foreign_storage);
+      auto active = co_await foreign.driver->begin_transaction();
+      BOOST_CHECK_THROW(co_await local.revisions.join_initial(active, 0U), forge::db::revision::exceptions::invalid_store);
+      BOOST_CHECK(!active.claims_family(local.objects.family()));
+      BOOST_CHECK(!active.has_participant("forge.db.revision"));
+      BOOST_CHECK(!active.captures_mutations());
+      co_await active.rollback();
+      BOOST_CHECK(records_of(local_storage) == local_before);
+      BOOST_CHECK(records_of(foreign_storage) == foreign_before);
+      BOOST_CHECK(logical_calls(local_storage) == local_calls);
+      BOOST_CHECK(logical_calls(foreign_storage) == foreign_calls);
+   }());
+}
+
+BOOST_AUTO_TEST_CASE(db_revision_originless_core_allows_legacy_join_and_rejects_position_seed) {
+   auto runtime = forge::asio::runtime{};
+   forge::asio::blocking::run(runtime, []() -> boost::asio::awaitable<void> {
+      auto storage = std::make_shared<memory_state>();
+      auto env = co_await open_environment(storage);
+      const auto executor = co_await boost::asio::this_coro::executor;
+      auto active = forge::db::core::transaction{std::make_unique<memory_session>(storage, false, true), executor};
+      BOOST_CHECK(!active.belongs_to(*env.driver));
+
+      const auto before = records_of(storage);
+      const auto calls = logical_calls(storage);
+      BOOST_CHECK_THROW(co_await env.revisions.join_initial(active, 0U), forge::db::revision::exceptions::invalid_store);
+      BOOST_CHECK(!active.claims_family(env.objects.family()));
+      BOOST_CHECK(!active.has_participant("forge.db.revision"));
+      BOOST_CHECK(records_of(storage) == before);
+      BOOST_CHECK(logical_calls(storage) == calls);
+
+      const auto legacy = co_await env.revisions.join(active);
+      BOOST_CHECK_EQUAL(legacy.id(), 1U);
+      BOOST_CHECK(!legacy.position().has_value());
+      co_await active.commit();
+      const auto state = co_await env.objects.get(forge::db::revision::state_id);
+      BOOST_CHECK_EQUAL(state.format_version, 1U);
+      BOOST_CHECK(state.head == legacy.id());
+      BOOST_CHECK(!state.position.has_value());
+   }());
+}
+
+BOOST_AUTO_TEST_CASE(db_revision_position_revert_rejects_bypassing_a_retained_parent) {
+   auto runtime = forge::asio::runtime{};
+   for (const auto with_prune : {false, true}) {
+      forge::asio::blocking::run(runtime, [with_prune]() -> boost::asio::awaitable<void> {
+         auto storage = std::make_shared<memory_state>();
+         auto env = co_await open_environment(storage);
+         const auto records = forge::db::core::family{"records"};
+         const auto item = key("item");
+         auto initial = co_await env.revisions.begin_initial_transaction(41U);
+         const auto initial_id = initial.id();
+         co_await initial.commit();
+         auto head_id = initial_id;
+         const auto additional = with_prune ? 2U : 1U;
+         for (auto index = 0U; index < additional; ++index) {
+            auto next = co_await env.revisions.begin_transaction();
+            head_id = next.id();
+            co_await next.db_transaction().put(records, item, bytes(std::to_string(head_id)));
+            co_await next.commit();
+         }
+         if (with_prune) {
+            auto prune = co_await env.driver->begin_transaction();
+            const auto result =
+                co_await env.revisions.prune_through(prune, initial_id, {.max_revisions = 1U, .max_deltas = 1U});
+            BOOST_CHECK(result.complete);
+            co_await prune.commit();
+         }
+
+         const auto entry_id = forge::db::revision::entry::id_t{head_id};
+         const auto entry_key = forge::db::object::system::access::record_key(forge::db::ids::to_object_id(entry_id));
+         auto invalid = co_await env.objects.get(entry_id);
+         auto corrupt = co_await env.driver->begin_transaction();
+         if (with_prune) {
+            // Keep the position step valid for the claimed parent while skipping the retained entry.
+            invalid.parent = initial_id;
+            invalid.position = 42U;
+            auto state = co_await env.objects.get(forge::db::revision::state_id);
+            state.position = invalid.position;
+            const auto state_key = forge::db::object::system::access::record_key(
+                forge::db::ids::to_object_id(forge::db::revision::state_id));
+            co_await corrupt.put(env.objects.family(), state_key, pack_record(state));
+         } else {
+            invalid.parent.reset();
+         }
+         co_await corrupt.put(env.objects.family(), entry_key, pack_record(invalid));
+         co_await corrupt.commit();
+
+         const auto before = records_of(storage);
+         const auto calls = logical_calls(storage);
+         auto revert = co_await env.driver->begin_transaction();
+         BOOST_CHECK_THROW(co_await env.revisions.revert(revert, head_id), forge::db::revision::exceptions::corrupt_state);
+         const auto rejected = logical_calls(storage);
+         BOOST_CHECK_EQUAL(rejected[0], calls[0]);
+         BOOST_CHECK_EQUAL(rejected[1], calls[1]);
+         co_await revert.rollback();
+         BOOST_CHECK(records_of(storage) == before);
+      }());
+   }
+}
+
+BOOST_AUTO_TEST_CASE(db_revision_legacy_state_rejects_a_positioned_head_on_locking_open_and_join) {
+   auto runtime = forge::asio::runtime{};
+   forge::asio::blocking::run(runtime, []() -> boost::asio::awaitable<void> {
+      auto storage = std::make_shared<memory_state>();
+      auto env = co_await open_environment(storage);
+      auto first = co_await env.revisions.begin_transaction();
+      co_await first.commit();
+      const auto entry_id = forge::db::revision::entry::id_t{first.id()};
+      const auto entry_key = forge::db::object::system::access::record_key(forge::db::ids::to_object_id(entry_id));
+      auto invalid = co_await env.objects.get(entry_id);
+      invalid.position = 41U;
+      co_await seed_record(env.driver, env.objects.family(), entry_key, pack_record(invalid));
+
+      const auto before = records_of(storage);
+      const auto calls = logical_calls(storage);
+      // The fixture's writable session has no coherent snapshot for a multi-record read.
+      auto existing = co_await forge::db::revision::store::open_existing(env.driver, env.objects);
+      static_cast<void>(existing);
+      BOOST_CHECK(records_of(storage) == before);
+      BOOST_CHECK(logical_calls(storage) == calls);
+      BOOST_CHECK_THROW((void)(co_await forge::db::revision::store::open(env.driver, env.objects)),
+                        forge::db::revision::exceptions::corrupt_state);
+      BOOST_CHECK(records_of(storage) == before);
+
+      auto active = co_await env.driver->begin_transaction();
+      BOOST_CHECK_THROW(co_await env.revisions.join(active), forge::db::revision::exceptions::corrupt_state);
+      const auto rejected = logical_calls(storage);
+      BOOST_CHECK_EQUAL(rejected[0], calls[0]);
+      BOOST_CHECK_EQUAL(rejected[1], calls[1]);
+      co_await active.rollback();
+      BOOST_CHECK(records_of(storage) == before);
+   }());
+}
+
+BOOST_AUTO_TEST_CASE(db_revision_position_revert_rejects_an_inconsistent_initial_base) {
+   auto runtime = forge::asio::runtime{};
+   forge::asio::blocking::run(runtime, []() -> boost::asio::awaitable<void> {
+      auto storage = std::make_shared<memory_state>();
+      auto env = co_await open_environment(storage);
+      const auto records = forge::db::core::family{"records"};
+      auto first = co_await env.revisions.begin_initial_transaction(10U);
+      co_await first.db_transaction().put(records, key("item"), bytes("first"));
+      co_await first.commit();
+      auto head = co_await env.revisions.begin_transaction();
+      co_await head.db_transaction().put(records, key("item"), bytes("head"));
+      co_await head.commit();
+
+      const auto state_id = forge::db::revision::state_id;
+      const auto state_key = forge::db::object::system::access::record_key(forge::db::ids::to_object_id(state_id));
+      auto state = co_await env.objects.get(state_id);
+      state.base_position = 11U;
+      co_await seed_record(env.driver, env.objects.family(), state_key, pack_record(state));
+      const auto before = records_of(storage);
+      const auto calls = logical_calls(storage);
+      auto revert = co_await env.driver->begin_transaction();
+      BOOST_CHECK_THROW(co_await env.revisions.revert(revert, head.id()), forge::db::revision::exceptions::corrupt_state);
+      const auto rejected = logical_calls(storage);
+      BOOST_CHECK_EQUAL(rejected[0], calls[0]);
+      BOOST_CHECK_EQUAL(rejected[1], calls[1]);
+      co_await revert.rollback();
+      BOOST_CHECK(records_of(storage) == before);
+   }());
+}
+
+BOOST_AUTO_TEST_CASE(db_revision_position_revert_rejects_a_missing_grandparent) {
+   auto runtime = forge::asio::runtime{};
+   forge::asio::blocking::run(runtime, []() -> boost::asio::awaitable<void> {
+      auto storage = std::make_shared<memory_state>();
+      auto env = co_await open_environment(storage);
+      auto first = co_await env.revisions.begin_initial_transaction(10U);
+      co_await first.commit();
+      auto removed = co_await env.revisions.begin_transaction();
+      BOOST_CHECK_EQUAL(removed.id(), 2U);
+      co_await removed.commit();
+      auto discard = co_await env.driver->begin_transaction();
+      co_await env.revisions.revert(discard, removed.id());
+      co_await discard.commit();
+
+      auto third = co_await env.revisions.begin_transaction();
+      BOOST_CHECK_EQUAL(third.id(), 3U);
+      co_await third.commit();
+      auto head = co_await env.revisions.begin_transaction();
+      BOOST_CHECK_EQUAL(head.id(), 4U);
+      co_await head.db_transaction().put(forge::db::core::family{"records"}, key("item"), bytes("head"));
+      co_await head.commit();
+
+      const auto entry_id = forge::db::revision::entry::id_t{third.id()};
+      const auto entry_key = forge::db::object::system::access::record_key(forge::db::ids::to_object_id(entry_id));
+      auto invalid = co_await env.objects.get(entry_id);
+      invalid.parent = removed.id();
+      co_await seed_record(env.driver, env.objects.family(), entry_key, pack_record(invalid));
+      const auto before = records_of(storage);
+      const auto calls = logical_calls(storage);
+      auto revert = co_await env.driver->begin_transaction();
+      BOOST_CHECK_THROW(co_await env.revisions.revert(revert, head.id()), forge::db::revision::exceptions::corrupt_state);
+      const auto rejected = logical_calls(storage);
+      BOOST_CHECK_EQUAL(rejected[0], calls[0]);
+      BOOST_CHECK_EQUAL(rejected[1], calls[1]);
+      co_await revert.rollback();
+      BOOST_CHECK(records_of(storage) == before);
    }());
 }
 

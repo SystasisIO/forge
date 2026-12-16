@@ -949,6 +949,7 @@ if(NOT FORGE_CONTRACT_SDK_HOST_PROFILE)
       forge_net_yamux
       forge_net_quic
       forge_net_pnet
+      forge_net_p2p_identity
       forge_net_p2p
       forge_cli
       forge_app
@@ -1146,6 +1147,7 @@ if(NOT FORGE_CONTRACT_SDK_HOST_PROFILE)
       net_websocket
       net_quic
       net_pnet
+      net_p2p_identity
       net_p2p
       cli
       crypto_bls_signer

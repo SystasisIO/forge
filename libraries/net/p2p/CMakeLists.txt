@@ -1,8 +1,33 @@
 add_library(
-   forge_net_p2p STATIC
+   forge_net_p2p_identity STATIC
    identity.cpp
    identity_signature.cpp
    details/identity_signature.hxx
+)
+target_sources(
+   forge_net_p2p_identity PUBLIC
+      FILE_SET CXX_MODULES
+      BASE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/include"
+      FILES
+         "${CMAKE_CURRENT_SOURCE_DIR}/include/forge/net/p2p/exceptions.cppm"
+         "${CMAKE_CURRENT_SOURCE_DIR}/include/forge/net/p2p/identity.cppm"
+)
+target_compile_features(forge_net_p2p_identity PUBLIC cxx_std_23)
+target_include_directories(forge_net_p2p_identity PUBLIC ${FORGE_PUBLIC_INCLUDE_DIRS})
+target_link_libraries(
+   forge_net_p2p_identity PUBLIC
+      forge_exceptions
+      forge_multiformats
+      forge_variant
+      forge_schema
+   PRIVATE
+      forge_codec_base58
+      forge_crypto_asymmetric
+      forge_crypto_pki
+)
+
+add_library(
+   forge_net_p2p STATIC
    endpoint.cpp
    open_address_hints.cpp
    details/open_address_hints.hxx
@@ -274,12 +299,15 @@ add_library(
    details/secure_stream_concept.hxx
    details/exact_negotiation_io.hxx
 )
+set(FORGE_net_p2p_DISABLED_MODULES identity exceptions)
 forge_target_modules_at(forge_net_p2p net/p2p)
+unset(FORGE_net_p2p_DISABLED_MODULES)
 
 target_include_directories(forge_net_p2p PUBLIC ${FORGE_PUBLIC_INCLUDE_DIRS})
 
 target_link_libraries(
    forge_net_p2p PUBLIC
+      forge_net_p2p_identity
       forge_chrono
       forge_exceptions
       forge_api_core

@@ -78,6 +78,9 @@ class store {
 
    void register_object(registration value);
 
+   // Throw unregistered_object unless this store has the exact application model registered.
+   void require_registered(const registration& value) const;
+
    template <system_object_model Object> void register_system_object();
 
    void add_interceptor(std::shared_ptr<interceptor> value);

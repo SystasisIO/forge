@@ -364,4 +364,8 @@ void store::ensure_registered_type(forge::db::ids::object_id type, std::type_ind
    impl_->ensure_registered_type(type, model);
 }
 
+void store::require_registered(const registration& value) const {
+   ensure_registered_type(value.type(), value.model());
+}
+
 } // namespace forge::db::object

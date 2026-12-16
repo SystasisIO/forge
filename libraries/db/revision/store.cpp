@@ -1,17 +1,23 @@
 module;
 
+#include <forge/exceptions/macros.hpp>
 #include <forge/log/macros.hpp>
 
 #include <boost/asio/awaitable.hpp>
 
+#include <cstddef>
 #include <exception>
 #include <memory>
+#include <optional>
 #include <utility>
+#include <vector>
 
 module forge.db.revision.store;
 
 import forge.db.core.record;
+import forge.db.ids.object_id;
 import forge.log.logger;
+import forge.db.object.registration;
 import forge.db.object.system;
 import forge.db.revision.exceptions;
 
@@ -55,27 +61,63 @@ boost::asio::awaitable<void> store::require_pristine(forge::db::object::transact
 }
 
 boost::asio::awaitable<scope> store::join(forge::db::core::transaction& active) {
-   impl_->require_joinable(active);
+   return join_impl(active, std::nullopt);
+}
+
+boost::asio::awaitable<scope> store::join(forge::db::object::transaction& active) {
+   return join_impl(active, std::nullopt);
+}
+
+boost::asio::awaitable<scope> store::join_initial(forge::db::core::transaction& active, std::uint64_t position) {
+   return join_impl(active, position);
+}
+
+boost::asio::awaitable<scope> store::join_initial(forge::db::object::transaction& active, std::uint64_t position) {
+   return join_impl(active, position);
+}
+
+boost::asio::awaitable<scope> store::join_impl(forge::db::core::transaction& active,
+                                               std::optional<std::uint64_t> initial_position) {
+   impl_->require_joinable(active, initial_position.has_value());
    if (!forge::db::object::system::access::joined(impl_->objects, active)) {
       auto objects = co_await impl_->objects.join(active);
       static_cast<void>(objects);
    }
-   co_return scope{co_await impl_->join(active)};
+   co_return co_await impl_->join(active, initial_position);
 }
 
-boost::asio::awaitable<scope> store::join(forge::db::object::transaction& active) {
-   impl_->require_joinable(active.db_transaction());
+boost::asio::awaitable<scope> store::join_impl(forge::db::object::transaction& active,
+                                               std::optional<std::uint64_t> initial_position) {
+   impl_->require_joinable(active.db_transaction(), initial_position.has_value());
    auto objects = co_await impl_->objects.join(active);
    static_cast<void>(objects);
-   co_return scope{co_await impl_->join(active.db_transaction())};
+   co_return co_await impl_->join(active.db_transaction(), initial_position);
 }
 
 boost::asio::awaitable<transaction> store::begin_transaction() {
+   return begin_impl(std::nullopt);
+}
+
+boost::asio::awaitable<transaction> store::begin_initial_transaction(std::uint64_t position) {
+   return begin_impl(position);
+}
+
+boost::asio::awaitable<std::optional<std::vector<std::byte>>>
+store::get_before_bytes(forge::db::core::snapshot view, revision_id_t revision, forge::db::ids::object_id id,
+                        forge::db::object::registration model, std::uint64_t max_deltas, std::size_t max_bytes) const {
+   return impl_->get_before(std::move(view), revision, id, model, max_deltas, max_bytes);
+}
+
+void store::fail_before_image(const char* message) {
+   FORGE_THROW_EXCEPTION(exceptions::corrupt_state, message);
+}
+
+boost::asio::awaitable<transaction> store::begin_impl(std::optional<std::uint64_t> initial_position) {
    auto active = co_await impl_->driver->begin_transaction();
    auto error = std::exception_ptr{};
    auto joined = scope{};
    try {
-      joined = co_await join(active);
+      joined = co_await join_impl(active, initial_position);
    } catch (...) {
       error = std::current_exception();
    }

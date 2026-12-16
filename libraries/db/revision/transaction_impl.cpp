@@ -42,6 +42,13 @@ void transaction_impl::reset_state(state current) {
       FORGE_THROW_EXCEPTION(exceptions::corrupt_state,
                             "db revision state cannot change after mutation capture");
    }
+   if (current.position == std::numeric_limits<std::uint64_t>::max()) {
+      FORGE_THROW_EXCEPTION(exceptions::revision_overflow, "db revision logical position is exhausted");
+   }
+   position_ = current.base_position;
+   if (current.position) {
+      position_ = *current.position + 1U;
+   }
    state_ = std::move(current);
    candidate_ = state_.next_revision;
    valid_ = true;
@@ -53,6 +60,10 @@ void transaction_impl::invalidate() noexcept {
 
 revision_id_t transaction_impl::id() const noexcept {
    return candidate_;
+}
+
+std::optional<std::uint64_t> transaction_impl::position() const noexcept {
+   return position_;
 }
 
 std::string_view transaction_impl::name() const noexcept {
@@ -238,12 +249,14 @@ transaction_impl::prepare_commit(forge::db::core::participant_access& access) {
    revision_entry.parent = state_.head;
    revision_entry.first_delta = first_delta;
    revision_entry.delta_count = ordinal;
+   revision_entry.position = position_;
    co_await access.put(family_, entry_key(candidate_), encode(revision_entry));
 
    if (!state_.head && state_.oldest_retained >= state_.next_revision) {
       state_.oldest_retained = candidate_;
    }
    state_.head = candidate_;
+   state_.position = position_;
    state_.next_revision = candidate_ + 1U;
    state_.next_delta += ordinal;
    co_await access.put(family_, state_key(), encode(state_));
