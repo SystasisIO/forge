@@ -37,6 +37,8 @@ class validation_state {
    [[nodiscard]] bool empty() const noexcept;
    [[nodiscard]] block_num_t first_block_num() const;
    [[nodiscard]] block_num_t current_block_num() const;
+   // Commitment in the current validation leaf. Throws invalid_validation_state if there is no current block.
+   [[nodiscard]] digest current_commitment() const;
    [[nodiscard]] std::size_t retained_size() const noexcept;
    [[nodiscard]] digest root() const;
 

@@ -45,6 +45,14 @@ std::size_t validation_state::retained_size() const noexcept {
    return roots_.size();
 }
 
+digest validation_state::current_commitment() const {
+   if (empty()) {
+      FORGE_THROW_EXCEPTION(exceptions::invalid_validation_state,
+                            "empty Savanna validation state has no current commitment");
+   }
+   return leaves_.back().commitment;
+}
+
 digest validation_state::root() const {
    return current_.root();
 }

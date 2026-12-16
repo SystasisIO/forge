@@ -394,6 +394,8 @@ BOOST_AUTO_TEST_CASE(chain_savanna_verifies_strong_weak_and_pending_qcs) {
 }
 
 BOOST_AUTO_TEST_CASE(chain_savanna_validation_and_rank_are_deterministic) {
+   BOOST_CHECK_THROW(static_cast<void>(savanna::validation_state{}.current_commitment()),
+                     savanna::exceptions::invalid_validation_state);
    const auto first = savanna::validation_leaf{
        .num = 5U,
        .slot = 10U,
@@ -402,6 +404,7 @@ BOOST_AUTO_TEST_CASE(chain_savanna_validation_and_rank_are_deterministic) {
        .commitment = make_digest(2U),
    };
    auto validation = savanna::make_validation(first);
+   BOOST_TEST(validation.current_commitment() == first.commitment);
    BOOST_TEST(savanna::root_at(validation, 5U) ==
               savanna::digest{"05e8db53e2d7fb3796ac15410da91f71debba651be277d8a9593e4b1b4986e8d"});
    validation = savanna::append(std::move(validation), {
@@ -412,14 +415,21 @@ BOOST_AUTO_TEST_CASE(chain_savanna_validation_and_rank_are_deterministic) {
                                                            .commitment = make_digest(4U),
                                                        });
    savanna::validate(validation);
+   BOOST_TEST(validation.current_commitment() == make_digest(4U));
+   BOOST_TEST(validation.current_commitment() != savanna::root_at(validation, 6U));
    BOOST_TEST(savanna::root_at(validation, 6U) == validation.root());
    BOOST_TEST(validation.root() ==
               savanna::digest{"86c45f2da153d610b48601b783c016799698c1e2a43da4b1a58a7bf77609ec8e"});
 
    const auto roundtrip = forge::raw::unpack<savanna::validation_state>(forge::raw::pack(validation));
    savanna::validate(roundtrip);
+   BOOST_TEST(roundtrip.current_commitment() == validation.current_commitment());
    BOOST_TEST(savanna::root_at(roundtrip, 5U) ==
               savanna::digest{"05e8db53e2d7fb3796ac15410da91f71debba651be277d8a9593e4b1b4986e8d"});
+
+   const auto pruned = savanna::advance_finalized(roundtrip, 6U);
+   BOOST_TEST(pruned.first_block_num() == 6U);
+   BOOST_TEST(pruned.current_commitment() == validation.current_commitment());
 
    BOOST_CHECK_THROW(static_cast<void>(savanna::append(validation, {.num = 8U})),
                      savanna::exceptions::invalid_validation_state);
