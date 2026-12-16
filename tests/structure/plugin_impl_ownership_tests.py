@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 
-"""Forward declarations reference private types without owning their definitions."""
+"""Plugin impl headers own their nested types and may forward-declare external types."""
 
 import tempfile
 import unittest
@@ -41,6 +41,27 @@ class PluginImplOwnershipTests(unittest.TestCase):
             errors = self.errors(definition + "\nstruct plugin::impl {};\n")
             self.assertEqual(len(errors), 1)
             self.assertIn("move helper to its exact private header", errors[0])
+
+   def test_nested_definitions_belong_to_impl(self):
+      source = """struct plugin::impl {
+   enum class status { ready };
+   struct options {
+      class resolver {};
+      const char* delimiter = "}";
+   };
+};"""
+      self.assertEqual(self.errors(source), [])
+
+   def test_sibling_definition_after_impl_still_fails(self):
+      source = """struct plugin::impl {
+   struct options { int value{}; };
+};
+struct helper {};
+"""
+      errors = self.errors(source)
+      self.assertEqual(len(errors), 1)
+      self.assertIn("plugin_impl.hxx:4:", errors[0])
+      self.assertIn("move helper to its exact private header", errors[0])
 
    def test_definition_after_a_forward_declaration_on_the_same_line_fails(self):
       errors = self.errors("class reference; struct helper {};\nstruct plugin::impl {};\n")
