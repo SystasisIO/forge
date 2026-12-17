@@ -92,7 +92,10 @@ genesis_candidate make_genesis_candidate(const genesis& value, state_commitment 
    return {.block = std::move(block), .value = std::move(candidate)};
 }
 
-prepared_admission prepare(const candidate& parent, const forge::chain::protocol::signed_block& block) {
+namespace {
+
+prepared_admission prepare_admission(const candidate& parent, const forge::chain::protocol::signed_block& block,
+                                    std::optional<finality_root_check> check) {
    const auto& header = static_cast<const forge::chain::protocol::signed_block_header&>(block);
    const auto id = forge::chain::protocol::calculate_block_id(header);
    if (header.previous != parent.id) {
@@ -112,17 +115,37 @@ prepared_admission prepare(const candidate& parent, const forge::chain::protocol
                             : finalizer_policies(parent.state, block_num));
    }
 
-   const auto metadata = parent.state.finality.next_metadata(decoded_header.finality.claim);
-   const auto expected_root = parent.state.finality.is_genesis_block_num(metadata.latest_qc)
+   const auto latest_qc = parent.state.finality.next_metadata(decoded_header.finality.claim).latest_qc;
+   const auto genesis_claim = parent.state.finality.is_genesis_block_num(latest_qc);
+   const auto requires_execution =
+       check && !genesis_claim && !parent.validation.empty() && latest_qc <= parent.num &&
+       latest_qc >= parent.validation.first_block_num() &&
+       (*check == finality_root_check::defer || latest_qc > parent.validation.current_block_num());
+   if (requires_execution && block.action_mroot == digest{}) {
+      FORGE_THROW_EXCEPTION(exceptions::invalid_merkle, "Savanna non-genesis QC claim has no finality Merkle root");
+   }
+   const auto expected_root = genesis_claim || requires_execution
                                   ? digest{}
-                                  : forge::chain::savanna::root_at(parent.validation, metadata.latest_qc);
+                                  : forge::chain::savanna::root_at(parent.validation, latest_qc);
    return {
        .id = id,
        .block = std::move(decoded_block),
        .header = std::move(decoded_header),
        .producer = producer,
        .expected_action_root = expected_root,
+       .requires_execution = requires_execution,
    };
+}
+
+} // namespace
+
+prepared_admission prepare(const candidate& parent, const forge::chain::protocol::signed_block& block) {
+   return prepare_admission(parent, block, std::nullopt);
+}
+
+prepared_admission prepare_candidate(const candidate& parent, const forge::chain::protocol::signed_block& block,
+                                     finality_root_check check) {
+   return prepare_admission(parent, block, check);
 }
 
 void verify_merkle(const forge::chain::protocol::signed_block& block, const prepared_admission& prepared) {
@@ -130,7 +153,7 @@ void verify_merkle(const forge::chain::protocol::signed_block& block, const prep
       FORGE_THROW_EXCEPTION(exceptions::invalid_header,
                             "Savanna transaction receipt Merkle root does not match block header");
    }
-   if (block.action_mroot != prepared.expected_action_root) {
+   if (!prepared.requires_execution && block.action_mroot != prepared.expected_action_root) {
       FORGE_THROW_EXCEPTION(exceptions::invalid_merkle,
                             "Savanna finality Merkle root claim does not match parent state");
    }
