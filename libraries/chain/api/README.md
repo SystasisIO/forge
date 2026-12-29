@@ -348,11 +348,15 @@ All of these reads use `GET` and `Cache-Control: no-store`.
 
 ## Verified state synchronization
 
-`forge.chain.api.state` is contract version `3.0`. It exposes typed
-`get_table_changes` and `get_account_changes` methods; the old remote
-`get_point`, `get_range` and `get_changes` surface does not exist. Both change
-methods use `POST` because selectors and proof pagination are structured
-payloads.
+`forge.chain.api.state` version `3.1` adds `call` for read-only contract
+execution at a specified block via `POST /v1/chain/state/call`. A `3.0` export
+omits `call`. Dispatching `call` with a `3.0` reference returns
+`method_not_found` before the service receives the request.
+
+Both revisions expose the same typed state reads, including
+`get_table_changes` and `get_account_changes`. These change methods use
+`POST` because selectors and proof pagination are structured payloads.
+Neither revision exposes `get_point`, `get_range` or `get_changes`.
 
 `from_block` is exclusive and `to_block` is inclusive. `to_block` resolves to
 the finalized response anchor. Table selectors and account names must be

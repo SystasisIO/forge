@@ -35,6 +35,8 @@
 
 import forge.api.core.connection;
 import forge.api.core.binding;
+import forge.api.core.descriptor;
+import forge.api.core.types;
 import forge.api.core.error_projection;
 import forge.api.core.exceptions;
 import forge.api.core.registry;
@@ -368,6 +370,11 @@ class state_service final : public forge::chain::api::state {
    explicit state_service(forge::chain::protocol::account_changes_response response)
        : account_changes_response_{std::move(response)} {}
    explicit state_service(forge::chain::protocol::account_response response) : account_response_{std::move(response)} {}
+
+   boost::asio::awaitable<forge::chain::protocol::contract_call_response>
+   call(forge::chain::protocol::contract_call_request request) override {
+      co_return forge::chain::protocol::contract_call_response{.value = std::move(request.data)};
+   }
 
    boost::asio::awaitable<forge::chain::protocol::account_response>
    get_account(forge::chain::protocol::account_request request) override {
@@ -1416,7 +1423,8 @@ BOOST_AUTO_TEST_CASE(chain_http_uses_resource_verbs) {
    require_routes(state, method::get,
                   {"get_account", "get_code", "get_permission_links", "get_table_rows", "get_table_scope",
                    "get_currency_balance", "get_currency_stats", "get_scheduled_transactions"});
-   require_routes(state, method::post, {"get_account_changes", "get_table_changes", "get_accounts_by_authorizers"});
+   require_routes(state, method::post,
+                  {"call", "get_account_changes", "get_table_changes", "get_accounts_by_authorizers"});
    require_routes(transactions, method::get, {"get_status", "await_transaction"});
    require_routes(transactions, method::post,
                   {"get_required_keys", "compute_transaction", "send_read_only_transaction"});
@@ -1930,10 +1938,51 @@ BOOST_AUTO_TEST_CASE(chain_snapshot_http_roundtrip_preserves_lifecycle_and_typed
    server.stop();
 }
 
+BOOST_AUTO_TEST_CASE(chain_state_exports_and_dispatches_contract_calls_since_revision_one) {
+   namespace core = forge::api::core;
+   using forge::chain::api::state;
+   auto services = core::registry{};
+   services.install<state>(std::make_shared<state_service>(forge::chain::protocol::account_response{}));
+   const auto previous = core::binding().serve(services).export_api<state>(state::ref(0)).build();
+   const auto current = core::binding().serve(services).export_api<state>(state::ref(1)).build();
+   BOOST_REQUIRE_EQUAL(previous.exports.size(), 1U);
+   BOOST_REQUIRE_EQUAL(current.exports.size(), 1U);
+   const auto& old_api = previous.exports.front();
+   const auto& new_api = current.exports.front();
+   BOOST_TEST(old_api.version.revision == 0U);
+   BOOST_TEST(new_api.version.revision == 1U);
+   BOOST_TEST(core::find_method(old_api, "call") == nullptr);
+   BOOST_REQUIRE(core::find_method(new_api, "call") != nullptr);
+   BOOST_TEST(new_api.methods.size() == old_api.methods.size() + 1U);
+   for (const auto& method : new_api.methods) {
+      if (method.name != "call") {
+         BOOST_TEST(core::find_method(old_api, method.name) != nullptr);
+      }
+   }
+
+   const auto input = forge::chain::protocol::contract_call_request{.data = {42U}};
+   auto request = core::frame{
+       .kind = core::frame_kind::request,
+       .api = state::ref(0),
+       .method = "call",
+       .codec = {.value = "forge.raw"},
+       .payload = core::pack_body(input),
+   };
+   const auto rejected = run(services.dispatch(request));
+   BOOST_REQUIRE(rejected.kind == core::frame_kind::error);
+   const auto error = core::unpack_body<core::error_payload>(rejected.payload);
+   BOOST_TEST(error.identity.code == static_cast<std::uint32_t>(core::exceptions::code::method_not_found));
+
+   request.api = state::ref(1);
+   const auto result = run(services.dispatch(request));
+   BOOST_REQUIRE(result.kind == core::frame_kind::response);
+   BOOST_CHECK(core::unpack_body<forge::chain::protocol::contract_call_response>(result.payload).value == input.data);
+}
+
 BOOST_AUTO_TEST_CASE(chain_state_v3_declares_only_typed_state_reads_and_public_history_error) {
    const auto descriptor = forge::chain::api::state::describe();
    BOOST_TEST(descriptor.version.major == 3U);
-   BOOST_TEST(descriptor.version.revision == 0U);
+   BOOST_TEST(descriptor.version.revision == 1U);
    BOOST_TEST(forge::api::core::find_method(descriptor, "get_point") == nullptr);
    BOOST_TEST(forge::api::core::find_method(descriptor, "get_range") == nullptr);
    BOOST_TEST(forge::api::core::find_method(descriptor, "get_changes") == nullptr);

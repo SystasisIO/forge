@@ -127,7 +127,12 @@ def main() -> int:
     forbid_pattern(table, r"\busing\s+table\s*=", table_path, "table compatibility alias")
 
     require(state, 'FORGE_API_CONTRACT("forge.chain.api.state", 3, 1)', state_path)
-    require(state, "FORGE_API_METHOD_TYPED(call, ::forge::chain::protocol::contract_call_request", state_path)
+    require(
+        " ".join(state.split()),
+        "FORGE_API_METHOD_TYPED_SINCE(call, ::forge::chain::protocol::contract_call_request, "
+        "::forge::chain::protocol::contract_call_response, 1)",
+        state_path,
+    )
     require(state, 'FORGE_HTTP_POST(call, "/v1/chain/state/call"', state_path)
     require(state, "FORGE_API_METHOD_TYPED(get_permission_links", state_path)
     require(state, "FORGE_HTTP_GET(get_permission_links", state_path)
