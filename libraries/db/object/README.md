@@ -253,9 +253,10 @@ the same neutral gate, so dropped-transaction cleanup and a reopened store canno
 overlap backend writes.
 
 `transaction::has_objects<Model>()` checks for a primary record of a registered
-model in the current transaction. It reads at most one raw record and does not
-deserialize its value or consult secondary indexes. This is useful before
-accepting an application schema marker, when the row format may be unknown.
+model in the current transaction. It requests a page of one primary record
+without decoding values or consulting secondary indexes. The driver may read
+ahead to determine whether to return a continuation cursor. This lets startup
+detect rows of an unknown format before accepting an application schema marker.
 Use `transaction::has_objects(type)` with the space and type of a retired object
 when the model is no longer registered. The check ignores the instance field.
 

@@ -133,7 +133,7 @@ struct route_options {
    error_codec error_body_codec = error_codec::json;
    cache_policy cache = cache_policy::unspecified;
    forge::api::http::error_renderer error_renderer;
-   // Empty keeps the single declared success status for this handler.
+   // Extra unary outcomes. Core live streams always use success_status.
    std::vector<status> alternate_success_statuses;
 };
 

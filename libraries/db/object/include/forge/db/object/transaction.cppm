@@ -114,7 +114,8 @@ class transaction {
 
    /**
     * Test the registered model's primary range in this transaction.
-    * Reads at most one raw record, even when its value cannot be decoded.
+    * Requests a one-record page without decoding values. The driver may
+    * read ahead to determine whether the page needs a continuation cursor.
     * An unregistered descriptor raises unregistered_object.
     */
    template <object_model Object> boost::asio::awaitable<bool> has_objects() const;
