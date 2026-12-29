@@ -12,21 +12,34 @@ enum class delivery_state : std::uint8_t {
    unresolved = 6,
 };
 
+// A chain and transaction identify one durable packet across delivery attempts.
 struct outbox_attempt : forge::db::object::object<outbox_attempt, 82, 1> {
    forge::chain::protocol::chain_id chain;
    forge::chain::protocol::transaction_id transaction;
+   // Retains the selected destination across restart.
    std::string peer;
+   // Retries reuse these signed bytes without involving the signer again.
    forge::chain::protocol::packed_transaction packed;
+   // Limits replay even if the local delivery policy changes.
    outbox::replay mode = outbox::replay::reconcile_only;
+   // Selects the application rule used to authorize delivery after recovery.
    std::string policy;
+   // Pins the interpretation of the saved rule.
    std::uint32_t policy_version = 1;
+   // Transaction expiration in milliseconds since the Unix epoch.
    std::uint64_t expires = 0;
+   // Earliest recovery time in milliseconds since the Unix epoch.
    std::uint64_t next_check = 0;
+   // Rejects stale decisions made outside the writer.
    std::uint64_t revision = 0;
+   // Counts admitted sends, including those with no observed response.
    std::uint32_t sends = 0;
+   // Records possible delivery before the first network write.
    delivery_state state = delivery_state::staged;
+   // Retains the verified result for callers recovering after acknowledgement.
    std::optional<forge::chain::protocol::transaction_status_response> final;
 
+   // Only the first three persisted states remain eligible for reconciliation.
    bool pending() const noexcept { return state <= delivery_state::acknowledged; }
 };
 

@@ -10,8 +10,10 @@ import forge.db.object.index;
 
 export namespace forge::db::object {
 
-// Native model metadata only. Construction retains the typed application-model
-// boundary; it is neither a persisted descriptor nor a system registration.
+/**
+ * Native model metadata only. Construction retains the typed application-model
+ * boundary; it is neither a persisted descriptor nor a system registration.
+ */
 class registration {
  public:
    template <application_object_model Object> [[nodiscard]] static registration of() {

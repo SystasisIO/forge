@@ -44,8 +44,10 @@ class outbox {
 
    enum class first_send_decision { proceed, defer, deny };
 
-   // Recheck and optionally write application state in the outbox writer.
-   // The callback must not commit this writer or perform network I/O.
+   /**
+    * Recheck and optionally write application state in the outbox writer.
+    * The callback must not commit this writer or perform network I/O.
+    */
    using first_send_check =
        std::function<boost::asio::awaitable<first_send_decision>(forge::db::object::transaction&)>;
 
@@ -59,8 +61,10 @@ class outbox {
       std::function<boost::asio::awaitable<first_send_check>(
           forge::chain::protocol::chain_id, const destination&, forge::chain::protocol::transaction_id,
           const forge::chain::protocol::packed_transaction&, std::stop_token)> prepare_first_send;
-      // Requires a running recover() loop. Submit waits for acknowledgement
-      // while the recovery worker owns the first delivery.
+      /**
+       * Requires a running recover() loop. Submit waits for acknowledgement
+       * while the recovery worker owns the first delivery.
+       */
       bool background_first_send = false;
    };
 
@@ -96,15 +100,17 @@ class outbox {
    outbox(const outbox&) = delete;
    outbox& operator=(const outbox&) = delete;
 
-   // Stages the exact packet in the caller's writer. The caller owns COMMIT.
+   // The caller commits the staged packet together with its own state.
    boost::asio::awaitable<forge::chain::protocol::transaction_id>
    stage(forge::db::object::transaction& active, forge::chain::protocol::chain_id chain, destination target,
          const forge::chain::protocol::packed_transaction& transaction,
          delivery_policy policy);
 
-   // Commits new admission and the packet together before claiming delivery.
-   // Admission runs once for a new packet and uses the supplied writer without committing it.
-   // Success returns the acknowledged transaction ID. The final receipt is available through result().
+   /**
+    * Commits new admission and the packet together before claiming delivery.
+    * Admission runs once for a new packet and uses the supplied writer without committing it.
+    * Success returns the acknowledged transaction ID. The final receipt is available through result().
+    */
    boost::asio::awaitable<forge::chain::protocol::transaction_id>
    submit(forge::chain::protocol::chain_id chain, destination target,
           forge::chain::protocol::packed_transaction transaction, delivery_policy policy, admission admit = {},
