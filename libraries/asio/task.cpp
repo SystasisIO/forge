@@ -533,7 +533,12 @@ struct scheduler::impl : std::enable_shared_from_this<scheduler::impl> {
    void run_awaitable_task(queued_task task) {
       boost::asio::co_spawn(
           runtime_ref.context(),
-          [self = shared_from_this(), task = std::move(task)]() mutable -> boost::asio::awaitable<void> {
+          [self = shared_from_this(), pending = std::move(task)]() mutable -> boost::asio::awaitable<void> {
+             /**
+              * co_spawn can retain its callable for a posted completion after the worker stops.
+              * Keep user captures in the coroutine frame so they retire when this invocation ends.
+              */
+             auto task = std::move(pending);
              auto task_context = context{task.state->stop_state.token()};
              try {
                 task_context.throw_if_cancel_requested();
