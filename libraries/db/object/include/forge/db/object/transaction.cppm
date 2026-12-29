@@ -112,6 +112,20 @@ class transaction {
 
    template <object_model Object, typename Tag> [[nodiscard]] index_view<Object, Tag> index() const;
 
+   /**
+    * Test the registered model's primary range in this transaction.
+    * Requests a one-record page without decoding values. The driver may
+    * read ahead to determine whether the page needs a continuation cursor.
+    * An unregistered descriptor raises unregistered_object.
+    */
+   template <object_model Object> boost::asio::awaitable<bool> has_objects() const;
+
+   /**
+    * Probe the same range by space and type, ignoring instance. This form
+    * needs no registration, so startup can detect rows of retired models.
+    */
+   boost::asio::awaitable<bool> has_objects(forge::db::ids::object_id type) const;
+
    [[nodiscard]] forge::db::core::transaction& db_transaction() const;
    [[nodiscard]] change_set projected_changes() const;
    [[nodiscard]] bool tracks_allocations() const noexcept;
@@ -767,6 +781,11 @@ template <application_object_model Object>
 boost::asio::awaitable<void> transaction::erase(forge::db::ids::object_id id) {
    co_await detail::erase_object<Object>(access{*this}, id);
    co_return;
+}
+
+template <object_model Object> boost::asio::awaitable<bool> transaction::has_objects() const {
+   access{*this}.template ensure_registered<Object>();
+   co_return co_await has_objects(object_id_of<Object>::value);
 }
 
 template <object_model Object, typename Tag> [[nodiscard]] index_view<Object, Tag> transaction::index() const {

@@ -16,6 +16,17 @@ remains 8 MiB; zero permits only an empty body. This is local client transport
 policy, never a request DTO or HTTP header, and does not change timeout/retry
 policy or disable server-side limits.
 
+`FORGE_HTTP_ALTERNATE_SUCCESS_STATUS(status)` adds an explicitly allowed 2xx
+status to a route and its generated OpenAPI responses. A unary method can
+select it through `endpoint_request::response()` or return an HTTP response
+with that status. Unary methods include those returning
+`forge::net::http::streaming_response`. An alternate 206 requires the
+stream's own response head to supply `Content-Range`. Mount rejects duplicate
+statuses, file-route overrides, and 204/205 for body-bearing responses.
+
+Forge API Core live streams always use the route's primary success status,
+even when the route declares additional statuses in OpenAPI.
+
 ## Server Admission
 
 Call `binding_builder::invocation(provider)` before registering/binding routes.

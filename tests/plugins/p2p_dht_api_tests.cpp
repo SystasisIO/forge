@@ -533,6 +533,32 @@ BOOST_AUTO_TEST_CASE(p2p_client_only_provider_discovery_hands_complete_addrinfo_
    BOOST_CHECK(connection.valid());
    BOOST_CHECK_EQUAL(diagnostics->routing_status(providers).active, 1U); // Only the bootstrap is a DHT server.
    forge::asio::blocking::run(reader.runtime(), connection.async_close());
+   // With two advertisements, request only the second one in the store's
+   // actual order. Neither a local scan nor a remote reply may stop at the first.
+   auto other = dht_application{"hint-dht-second-provider"};
+   other.configure(configured_client());
+   forge::asio::blocking::run(other.runtime(), other.startup());
+   auto other_cleanup = boost::scope::scope_exit{[&] { forge::asio::blocking::run(other.runtime(), other.shutdown()); }};
+   auto other_diagnostics = other.apis().get<node_plugin::diagnostics_api>(
+      {.id = {"forge.plugins.net.p2p.node.diagnostics"}, .major = 1});
+   BOOST_REQUIRE(forge::asio::blocking::run(other.runtime(),
+      wait_for_dht_server(other_diagnostics.shared(), server_node->local_peer())));
+   auto second = forge::asio::blocking::run(other.runtime(), dht_handle(other)->provide(providers, key));
+   for (auto* host : {&server, &reader}) {
+      auto lookup = dht_handle(*host);
+      const auto all = forge::asio::blocking::run(host->runtime(),
+         lookup->find_providers(providers, key, {.requested_count = 2}));
+      BOOST_REQUIRE_EQUAL(all.size(), 2U);
+      const auto wanted = all.back().id;
+      const auto selected = forge::asio::blocking::run(host->runtime(),
+         lookup->find_providers(providers, key, {.requested_count = 1, .allowed_providers = {wanted, wanted}}));
+      BOOST_REQUIRE_EQUAL(selected.size(), 1U);
+      BOOST_CHECK(selected.front().id == wanted);
+      const auto excluded = forge::asio::blocking::run(host->runtime(),
+         lookup->find_providers(providers, key, {.requested_count = 1, .allowed_providers = {server_node->local_peer()}}));
+      BOOST_CHECK(excluded.empty());
+   }
+   forge::asio::blocking::run(other.runtime(), second.async_withdraw());
    forge::asio::blocking::run(provider.runtime(), registration.async_withdraw());
    forge::asio::blocking::run(provider.runtime(), publication.async_close());
 }

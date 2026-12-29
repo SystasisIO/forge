@@ -76,6 +76,8 @@ struct route {
    cache_policy cache = cache_policy::unspecified;
    std::optional<std::string> timeout_field;
    std::optional<std::uint64_t> max_response_body_bytes;
+   // Additional 2xx outcomes advertised in OpenAPI and selectable by unary handlers.
+   std::vector<status> alternate_success_statuses;
 };
 
 class route_builder {
@@ -113,6 +115,17 @@ class route_builder {
 
    route_builder&& success_status(status value) && {
       route_.success_status = value;
+      return std::move(*this);
+   }
+
+   /**
+    * Declare another success status for unary methods, including those
+    * returning streaming_response. Core live streams always use the primary status.
+    * Mount rejects duplicate or incompatible statuses. A 206 stream must
+    * supply Content-Range on its own response head.
+    */
+   route_builder&& alternate_success_status(status value) && {
+      route_.alternate_success_statuses.push_back(value);
       return std::move(*this);
    }
 

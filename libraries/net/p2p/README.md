@@ -855,6 +855,12 @@ registration. Reaching the caller's quorum does not stop publication to the
 remaining closest peers: the node attempts the complete `k`-bounded fanout and
 reports success only when the requested quorum was reached.
 
+`dht::query_options::allowed_providers` limits provider discovery locally.
+An empty vector keeps unrestricted discovery. A nonempty vector filters
+local advertisements and remote replies before the requested count is met.
+The filter does not change routing or the wire request. Callers must still
+authenticate the selected provider before using its service.
+
 Only an authenticated `ADD_PROVIDER` from the claimed provider creates durable
 remote ownership. Providers returned by third-party `GET_PROVIDERS` responses
 are bounded discovery results and are not assigned a fresh local TTL. Likewise,

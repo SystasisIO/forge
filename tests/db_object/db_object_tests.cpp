@@ -2071,6 +2071,47 @@ BOOST_AUTO_TEST_CASE(db_object_store_header_commit_failure_rolls_back_creation) 
    }());
 }
 
+BOOST_AUTO_TEST_CASE(db_object_presence_uses_transactional_primary_rows_without_decoding) {
+   auto runtime = forge::asio::runtime{};
+   auto driver = std::make_shared<memory_driver>();
+   forge::asio::blocking::run(runtime, [&driver]() -> boost::asio::awaitable<void> {
+      auto store = co_await make_store(driver);
+      auto tx = co_await store.begin_transaction();
+      BOOST_CHECK(!(co_await tx.has_objects<account_object>()));
+      co_await tx.insert(make_account(42, "alice", 100, 3));
+      BOOST_CHECK(co_await tx.has_objects<account_object>());
+      co_await tx.rollback();
+
+      auto fresh = co_await store.begin_transaction();
+      BOOST_CHECK(!(co_await fresh.has_objects<account_object>()));
+      co_await fresh.insert(make_account(42, "alice", 100, 3));
+      co_await fresh.commit();
+
+      const auto primary = driver->first_key_with_kind(0x10U);
+      BOOST_REQUIRE(primary);
+      driver->replace_record(*primary, {std::byte{0xff}});
+      auto probe = co_await store.begin_transaction();
+      const auto scans = driver->scan_calls();
+      BOOST_CHECK(co_await probe.has_objects<account_object>());
+      BOOST_CHECK_EQUAL(driver->scan_calls(), scans + 1U);
+      co_await probe.rollback();
+
+      auto reopened = co_await forge::db::object::store::open_existing(driver, {}, {});
+      auto retired = co_await reopened.begin_transaction();
+      BOOST_CHECK_THROW(co_await retired.has_objects<account_object>(), forge::db::object::exceptions::unregistered_object);
+      BOOST_CHECK(co_await retired.has_objects({.space = 1, .type = 7, .instance = 999}));
+      BOOST_CHECK(!(co_await retired.has_objects({.space = 2, .type = 7})));
+      BOOST_CHECK(!(co_await retired.has_objects({.space = 1, .type = 8})));
+      co_await retired.rollback();
+
+      // Secondary and sequence records cannot establish primary row presence.
+      driver->erase_record(*primary);
+      auto empty = co_await store.begin_transaction();
+      BOOST_CHECK(!(co_await empty.has_objects<account_object>()));
+      co_await empty.rollback();
+   }());
+}
+
 BOOST_AUTO_TEST_CASE(db_object_store_materializes_object_record_key_from_base_id) {
    auto runtime = forge::asio::runtime{};
    auto driver = std::make_shared<memory_driver>();
@@ -2142,6 +2183,8 @@ BOOST_AUTO_TEST_CASE(db_object_store_direct_api_autocommits_and_reads_indexes) {
       const auto found = co_await store.index<account_object, by_name>().find("bob");
       BOOST_REQUIRE(found.has_value());
       BOOST_CHECK_EQUAL(found->id.instance, 43U);
+      BOOST_CHECK_EQUAL(found->name, "bob");
+      BOOST_CHECK(!(co_await store.index<account_object, by_name>().find("missing")).has_value());
 
       const auto page = co_await store.index<account_object, by_region_balance>()
                             .equal_range(std::make_tuple(std::uint32_t{3}))
