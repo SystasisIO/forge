@@ -65,6 +65,7 @@ set(
    db_revision
    db_authenticated
    chain_api
+   chain_api_json
    db_mdbx
    db_rocksdb
    codec_base32
@@ -405,6 +406,16 @@ macro(_forge_add_component component)
          _forge_add_component(db_authenticated)
          _forge_add_component(exceptions)
          _forge_add_component(net_http)
+         _forge_add_component(variant)
+      elseif("${component}" STREQUAL "chain_api_json")
+         _forge_add_component(chain_protocol)
+         _forge_add_component(codec_hex)
+         _forge_add_component(codec_json)
+         _forge_add_component(crypto_asymmetric)
+         _forge_add_component(crypto_digest)
+         _forge_add_component(exceptions)
+         _forge_add_component(raw)
+         _forge_add_component(schema)
          _forge_add_component(variant)
       elseif("${component}" STREQUAL "db_mdbx")
          if(NOT Forge_BUILT_WITH_MDBX)

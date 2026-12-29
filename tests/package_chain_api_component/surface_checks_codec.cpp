@@ -1,10 +1,12 @@
 module;
 
 #include <cstdint>
+#include <vector>
 
 module package.chain_api_component.surface_checks;
 
 import package.chain_api_component.test_support;
+import forge.chain.api.abi;
 import forge.chain.api.table_key;
 import forge.chain.protocol.block_query;
 import forge.chain.protocol.state_query;
@@ -15,6 +17,11 @@ namespace package_chain_api_component {
 void check_codec_surface() {
    namespace chain_api = forge::chain::api;
    namespace protocol = forge::chain::protocol;
+
+   auto abi = protocol::abi_def{};
+   abi.version = "eosio::abi/1.2";
+   const auto encoded = chain_api::abi_json_to_bin(abi, "uint8", forge::variant{7});
+   require(encoded == protocol::bytes{7}, "installed ABI conversion changed the uint8 encoding");
 
    auto request = protocol::table_changes_request{
        .from_block = 39,

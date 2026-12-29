@@ -3,7 +3,7 @@ project(ForgeWireValuesParity LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
-find_package(Forge CONFIG REQUIRED COMPONENTS api_core_values net_http_values raw chain_api tooling_testing codec_json codec_hex)
+find_package(Forge CONFIG REQUIRED COMPONENTS api_core_values net_http_values raw chain_api_json tooling_testing codec_json codec_hex)
 find_package(ForgeContract CONFIG REQUIRED)
 add_subdirectory(../protocol protocol)
 foreach(input WASM ABI METADATA)
@@ -12,7 +12,7 @@ foreach(input WASM ABI METADATA)
    endif()
 endforeach()
 add_executable(wire_values_parity main.cpp)
-target_link_libraries(wire_values_parity PRIVATE wire_values_protocol Forge::forge_chain_api
+target_link_libraries(wire_values_parity PRIVATE wire_values_protocol Forge::forge_chain_api_json
    Forge::forge_tooling_testing Forge::forge_codec_json Forge::forge_codec_hex Forge::forge_raw)
 target_compile_definitions(wire_values_parity PRIVATE
    WIRE_VALUES_WASM="${WIRE_VALUES_WASM}" WIRE_VALUES_ABI="${WIRE_VALUES_ABI}"

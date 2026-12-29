@@ -915,6 +915,7 @@ if(NOT FORGE_CONTRACT_SDK_HOST_PROFILE)
       forge_db_revision
       forge_db_authenticated
       forge_chain_api
+      forge_chain_api_json
       forge_codec_yaml
       forge_codec_xml
       forge_config_program_options
@@ -1111,6 +1112,7 @@ if(NOT FORGE_CONTRACT_SDK_HOST_PROFILE)
       db_revision
       db_authenticated
       chain_api
+      chain_api_json
       codec_yaml
       codec_xml
       config_program_options
@@ -1352,6 +1354,7 @@ if(NOT FORGE_CONTRACT_SDK_HOST_PROFILE)
       libraries/db/revision/include/forge
       libraries/db/authenticated/include/forge
       libraries/chain/api/include/forge
+      libraries/chain/api_json/include/forge
       libraries/codec/yaml/include/forge
       libraries/codec/xml/include/forge
       libraries/config/program_options/include/forge
