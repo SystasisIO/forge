@@ -57,3 +57,14 @@ target_link_libraries(
    PRIVATE OpenSSL::Crypto
 )
 forge_target_contract_guest_component(forge_crypto_digest ID forge.crypto.digest)
+
+install(
+   FILES
+      "${PROJECT_SOURCE_DIR}/vendor/blake3/LICENSE_A2"
+      "${PROJECT_SOURCE_DIR}/vendor/blake3/LICENSE_A2LLVM"
+      "${PROJECT_SOURCE_DIR}/vendor/blake3/LICENSE_CC0"
+      "${PROJECT_SOURCE_DIR}/vendor/blake3/README.md"
+   DESTINATION "${CMAKE_INSTALL_DATADIR}/doc/Forge/blake3"
+   COMPONENT dev
+   EXCLUDE_FROM_ALL
+)
