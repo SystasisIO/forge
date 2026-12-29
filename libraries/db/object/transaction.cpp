@@ -332,6 +332,12 @@ transaction::scan_records(forge::db::core::record_range range, forge::db::core::
    co_return co_await active_transaction().scan_page(impl_->family, std::move(range), std::move(request));
 }
 
+boost::asio::awaitable<bool> transaction::has_objects(forge::db::ids::object_id type) const {
+   auto range = detail::ordered_key::prefix_range(detail::record_key::object_prefix(type));
+   const auto page = co_await scan_records(std::move(range), {.limit = 1});
+   co_return !page.entries.empty();
+}
+
 boost::asio::awaitable<void> transaction::commit() {
    if (!impl_ || impl_->participant->finalized()) {
       co_return;
