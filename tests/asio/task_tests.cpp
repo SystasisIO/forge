@@ -3,10 +3,12 @@
 #include <condition_variable>
 #include <cstring>
 #include <future>
+#include <memory>
 #include <mutex>
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #if defined(__APPLE__) || defined(__linux__)
@@ -385,6 +387,34 @@ BOOST_AUTO_TEST_CASE(canceled_completion_allows_a_waiter_to_replace_the_queued_t
       BOOST_CHECK(replacement.get());
    }
    BOOST_CHECK_EQUAL(scheduler.snapshot().rejected, 0U);
+}
+
+BOOST_AUTO_TEST_CASE(task_releases_completed_awaitable_captures_before_runtime_teardown) {
+   auto stopped = std::promise<void>{};
+   auto runtime = forge::asio::runtime{{.worker_threads = 1}};
+   auto scheduler = scheduler_type{runtime};
+   auto capture = std::make_shared<int>(0);
+   const auto lifetime = std::weak_ptr{capture};
+
+   auto submitted = scheduler.submit(awaitable_work{
+       .work = [&, capture = std::move(capture)](context&) -> boost::asio::awaitable<void> {
+          /**
+           * On one worker this runs after the task returns, ahead of any completion
+           * posted by co_spawn. Shutdown must not need that extra turn to release captures.
+           */
+          boost::asio::post(runtime.context(), [&] {
+             runtime.context().stop();
+             stopped.set_value();
+          });
+          co_return;
+       }});
+
+   BOOST_REQUIRE(submitted.accepted());
+   BOOST_REQUIRE(stopped.get_future().wait_for(std::chrono::seconds{2}) == std::future_status::ready);
+   scheduler.stop();
+   runtime.stop();
+   BOOST_CHECK_EQUAL(scheduler.snapshot().completed, 1U);
+   BOOST_CHECK(lifetime.expired());
 }
 
 BOOST_AUTO_TEST_CASE(task_runs_awaitable_tasks) {
