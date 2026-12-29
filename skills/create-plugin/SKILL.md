@@ -8,8 +8,8 @@ description: Use when creating, renaming, moving, refactoring, or reviewing an o
 **Extends:** `create-library`. Плагин — это **C++ библиотека** с дополнительными
 структурными правилами. Сначала применяй ВСЕ правила `create-library` (структура файлов,
 расширения `.cppm/.hpp/.hxx/.cpp`, `details/`, парный инвариант, `_impl`, R1–R7). Этот
-скилл **добавляет** поверх: организацию семейств, namespace/target/contract-маппинг,
-публичные module-слайсы и методы проверки.
+скилл уточняет организацию семейств, namespace/target/contract-маппинг, публичные
+module-слайсы и владение реализацией плагина.
 
 **Когда применять:** создание/переименование/перемещение плагина; ревью того, в том ли
 семействе плагин и верен ли его namespace/target.
@@ -82,8 +82,8 @@ module или target и не объединяет независимые lifecyc
 - опц. доп. публичный слайс (напр. `middleware.cppm`) — под тем же листовым namespace
 - **Без** aggregate-only `.cppm`.
 
-Приватный impl и `.cpp` — по `create-library` (`details/*.hxx`, корневые `*.cpp`, парные,
-`_impl` только под крупный pimpl).
+Имена и пары приватных файлов определяют R5 и R7 из
+[create-library](../create-library/SKILL.md).
 
 ### Каноническая реализация plugin/API
 
@@ -99,10 +99,27 @@ module или target и не объединяет независимые lifecyc
   `descriptor.cppm/.cpp`, aliases и forwarding wrappers запрещены.
   При переносе сохраняются параметры, plugin id, dependencies,
   `enabled_by_default` и поведение factory.
-- `details/plugin_impl.hxx` + `plugin_impl.cpp` содержат только `plugin::impl` и его
-  методы. Concrete API implementation и lifecycle facade в этих файлах запрещены.
-- Concrete implementation локального `api` называется `plugin::api_impl` и живёт в
-  `details/api_impl.hxx` + `api_impl.cpp`.
+- `details/plugin_impl.hxx` + `plugin_impl.cpp` содержат `plugin::impl`, его методы
+  и принадлежащие ему вложенные типы. Concrete API implementation и lifecycle
+  facade в этих файлах запрещены.
+- Реализацию API объявляй самостоятельным классом в namespace плагина. Имя класса —
+  имя интерфейса с суффиксом `_impl`. Для интерфейса `api` это класс `api_impl`
+  в `details/api_impl.hxx` и `api_impl.cpp`. Для `configuration_api` — класс
+  `configuration_api_impl` в `details/configuration_api_impl.hxx` и `configuration_api_impl.cpp`.
+  Если классу нужен доступ к закрытому имени `plugin::impl`, объяви его другом
+  в `plugin`, например `friend class api_impl;`.
+- При приведении существующего вложенного обработчика (например, `plugin::api_impl`)
+  к этому правилу вынеси его в namespace плагина и обнови определения методов.
+  Секции большого `plugin_impl.cpp` с методами самого `plugin::impl` сохраняют
+  основу имени владельца, например `plugin_impl_cleanup.cpp` (R5).
+- Конкретная реализация API получает через конструктор тот же экземпляр
+  `plugin::impl`, которым пользуется плагин. Поле `_plugin` ссылается на этот
+  экземпляр. Выбирай вид ссылки так, чтобы `plugin::impl` жил весь вызов,
+  включая отложенное исполнение корутин. Если `plugin::impl` владеет
+  обработчиком, используй обратную ссылку без цикла владения.
+- Метод реализации API проверяет запрос, принимает решение по его контракту
+  и формирует ответ. Общие операции реализуй в `plugin::impl` и вызывай
+  напрямую через `_plugin`, без промежуточных фасадов.
 - Pure-virtual `api.cppm` не получает декоративный `api.cpp`. `api.cpp` допустим только
   для out-of-line реализации concrete public entities, объявленных в `api.cppm`.
 - Общие public entrypoints `configure`, `provide`, `initialize`,
@@ -114,11 +131,14 @@ module или target и не объединяет независимые lifecyc
   Backend-specific resource states не заменяются общим состоянием плагина.
   Одноразовые lifecycle helper
   facade и пустые helper headers для них запрещены.
-- Private class нельзя объявлять внутри `.cpp`: declaration живёт в
-  `details/<exact_entity>.hxx`, member implementation — в одноимённом `.cpp`.
-- Private state record, даже если он header-only, получает собственный
-  `details/<exact_entity>.hxx`. `plugin_impl.hxx` содержит только `plugin::impl`,
-  а не соседние phase/config/snapshot/state types.
+- Небольшие приватные записи, перечисления и вспомогательные типы, которыми
+  владеет `plugin::impl` или конкретная реализация API, объявляй внутри этого
+  класса в его `details/*_impl.hxx`. Они входят в парные файлы владельца.
+  Самостоятельный приватный компонент объявляй в `details/<exact_entity>.hxx`,
+  его нетривиальные методы реализуй в парном `<exact_entity>.cpp`.
+- Реализуй внутренние операции плагина методами класса, которому они
+  принадлежат. Для операции без объекта используй `static`-метод владельца.
+  Свободные функции реализации запрещены, в том числе в анонимном namespace.
 
 ## 5. Методы проверки (перед добавлением/переименованием)
 
@@ -149,10 +169,10 @@ grep -rE '^(export )?(struct|class|enum)' "include/$NS/plugins/<family>/" \
 # слой (P6): нижний слой не импортит домен этого плагина (направление задаётся проектом)
 ```
 
-## 7. Что этот скилл НЕ переписывает
-Структура файлов, расширения, `details/`, парный инвариант, `_impl`, разбиение `.cpp` —
-всё в `create-library`. Плагин подчиняется ему целиком; здесь только плагин-надстройка
-(семейства, маппинг, слайсы, проверка).
+## 7. Файлы реализации
+Структура файлов, расширения, `details/`, парный инвариант, `_impl` и разбиение `.cpp`
+заданы в `create-library`. Вложенные приватные типы из раздела 4 входят в
+компонент-владелец и используют его пару файлов.
 
 ---
 

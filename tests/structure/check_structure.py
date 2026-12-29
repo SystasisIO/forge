@@ -1717,25 +1717,39 @@ def check_plugin_descriptor_ownership(root: Path, errors: list[str]) -> None:
 
 def check_plugin_impl_ownership(root: Path, errors: list[str]) -> None:
    declarations = re.compile(
-      r"(?:^|(?<=;))\s*(?:class|struct|enum(?:\s+(?:class|struct))?)\s+([A-Za-z_][A-Za-z0-9_:]*)",
+      r"(?:^|(?<=[;{]))\s*(?:(?:public|protected|private)\s*:\s*)?"
+      r"(?:class|struct|enum(?:\s+(?:class|struct))?)\s+"
+      r"([A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)*)",
       re.MULTILINE,
    )
+   braces = re.compile(r"[{}]")
    for path in sorted((root / "plugins").rglob("details/plugin_impl.hxx")):
       source = re.sub(
          r"""//[^\n]*|/\*[\s\S]*?\*/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'""",
          lambda match: re.sub(r"[^\n]", " ", match.group()),
          path.read_text(errors="ignore"),
       )
+      impl_end = 0
       for declaration in declarations.finditer(source):
-         terminator = re.search(r"[;{]", source[declaration.end():])
-         if terminator and terminator.group() == ";":
+         name = declaration.group(1)
+         if declaration.start(1) < impl_end and name != "api_impl" and not name.endswith("_api_impl"):
             continue
-         if declaration.group(1) != "plugin::impl":
-            line_number = source.count("\n", 0, declaration.start(1)) + 1
-            errors.append(
-               f"{path.relative_to(root)}:{line_number}: plugin_impl.hxx may only own plugin::impl; "
-               f"move {declaration.group(1)} to its exact private header"
-            )
+         terminator = re.search(r"[;{]", source[declaration.end():])
+         if not terminator or terminator.group() == ";":
+            continue
+         if name == "plugin::impl":
+            depth = 1
+            for brace in braces.finditer(source, declaration.end() + terminator.end()):
+               depth += 1 if brace.group() == "{" else -1
+               if depth == 0:
+                  impl_end = brace.start()
+                  break
+            continue
+         line_number = source.count("\n", 0, declaration.start(1)) + 1
+         errors.append(
+            f"{path.relative_to(root)}:{line_number}: plugin_impl.hxx may only own plugin::impl; "
+            f"move {name} to its exact private header"
+         )
 
 
 def check_chain_savanna_boundaries(root: Path, errors: list[str]) -> None:
