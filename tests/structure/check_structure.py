@@ -1732,7 +1732,7 @@ def check_plugin_impl_ownership(root: Path, errors: list[str]) -> None:
       impl_end = 0
       for declaration in declarations.finditer(source):
          name = declaration.group(1)
-         if declaration.start(1) < impl_end and name != "api_impl" and not name.endswith("_api_impl"):
+         if declaration.start(1) < impl_end and not name.endswith("_impl"):
             continue
          terminator = re.search(r"[;{]", source[declaration.end():])
          if not terminator or terminator.group() == ";":

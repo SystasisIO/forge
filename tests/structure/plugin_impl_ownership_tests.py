@@ -55,10 +55,16 @@ class PluginImplOwnershipTests(unittest.TestCase):
    def test_derived_impl_can_own_records(self):
       self.assertEqual(self.errors("struct plugin::impl: public base { struct options {}; };"), [])
 
-   def test_nested_api_implementations_fail(self):
+   def test_nested_provider_record_belongs_to_impl(self):
+      source = "struct plugin::impl { struct provider_state { bool ready; }; };"
+      self.assertEqual(self.errors(source), [])
+
+   def test_nested_interface_implementations_fail(self):
       for name, definition, line in (
          ("api_impl", "\n   class api_impl final : public api {};\n", 2),
          ("config_api_impl", "\n   class config_api_impl: public api {};\n", 2),
+         ("provider_source_impl", "\n   class provider_source_impl final : public provider_source {};\n", 2),
+         ("block_signer_impl", " struct block_signer_impl: public block_signer {};", 1),
          ("configuration_api_impl", " private: struct configuration_api_impl : configuration_api {};", 1),
       ):
          with self.subTest(name=name):
