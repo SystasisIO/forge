@@ -201,7 +201,7 @@ BOOST_AUTO_TEST_CASE(alternate_partial_stream_requires_its_own_range_header) {
 BOOST_AUTO_TEST_CASE(incompatible_alternate_statuses_are_rejected_at_mount) {
    using forge::net::http::status;
    for (auto invalid : {status::not_found, status::ok, status::created, status::no_content,
-                        status::reset_content, status::partial_content}) {
+                        static_cast<status>(205), status::partial_content}) {
       auto router = forge::net::http::router{};
       auto binding = forge::api::http::binding()
                          .route<&api::read, input, output>(
