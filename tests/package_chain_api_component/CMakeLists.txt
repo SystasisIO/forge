@@ -16,7 +16,9 @@ find_package(
       app
       asio
       chain_api
+      chain_api_json
       chain_protocol
+      codec_json
       config_core
       crypto_digest
       net_http
@@ -102,7 +104,9 @@ target_link_libraries(
       Forge::forge_app
       Forge::forge_asio
       Forge::forge_chain_api
+      Forge::forge_chain_api_json
       Forge::forge_chain_protocol
+      Forge::forge_codec_json
       Forge::forge_chain_savanna
       Forge::forge_config_core
       Forge::forge_crypto_digest

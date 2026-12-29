@@ -15,7 +15,7 @@ if(NOT FORGE_ENABLE_EXPRESSION)
 endif()
 
 include(ForgeCEL)
-find_package(Boost 1.90 REQUIRED CONFIG COMPONENTS process)
+find_package(Boost ${Boost_VERSION} EXACT REQUIRED CONFIG COMPONENTS process)
 
 add_library(forge_expression STATIC artifact_codec.cpp program.cpp runtime.cpp runtime_impl.cpp worker_protocol.cpp)
 set(FORGE_expression_DISABLED_MODULES types artifact)

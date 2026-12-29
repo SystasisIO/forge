@@ -13,7 +13,7 @@ the nested value in WASM independently of the incoming byte buffer.
 
 ## Run
 
-First build/install a Forge native package with `chain_api`, `tooling_testing`,
+First build/install a Forge native package with `chain_api_json`, `tooling_testing`,
 `codec_json`, `codec_hex`, `raw`, `api_core_values` and `net_http_values`, and
 install a matching Contract SDK. The SDK must include the current Abigen and
 foundation archives. Set absolute paths below; use the supported native
