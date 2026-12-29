@@ -678,7 +678,7 @@ implementation-library namespaces. For plugin family/role decisions, follow
 ## Crypto
 
 - `forge::crypto` is an empty family root. Public symbols and dependencies live
-  in focused `core`, `digest`, `symmetric`, `asymmetric`, `pki`, `math`, `bls`,
+  in focused `core`, `digest`, `symmetric`, `exchange`, `asymmetric`, `pki`, `math`, `bls`,
   `bn256`, `signer`, `keystore` and `wallet` leaf libraries.
 - `forge.crypto.wallet` owns neutral wallet management protocol/API/errors only;
   `forge.plugins.crypto.wallet` owns wallet lifecycle and provider composition.
