@@ -11,7 +11,7 @@ if(NOT FORGE_ENABLE_TLSNOTARY)
    return()
 endif()
 
-find_package(Boost 1.90 REQUIRED CONFIG COMPONENTS process)
+find_package(Boost ${Boost_VERSION} EXACT REQUIRED CONFIG COMPONENTS process)
 find_program(FORGE_TLSNOTARY_CARGO cargo REQUIRED)
 set(FORGE_TLSNOTARY_CARGO_TARGET_DIR "${CMAKE_CURRENT_BINARY_DIR}/native-target" CACHE PATH "Private TLSNotary Cargo output directory")
 set(_forge_tlsnotary_worker "${FORGE_TLSNOTARY_CARGO_TARGET_DIR}/release/forge-tlsnotary-worker")

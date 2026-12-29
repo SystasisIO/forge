@@ -36,7 +36,7 @@ target_link_libraries(
 # The narrow artifact-only auxiliary graph deliberately excludes this module.
 # Every normal optimizing build owns the real injected-runtime session source.
 if(NOT "compiler_session" IN_LIST FORGE_vm_wasm_optimizing_DISABLED_MODULES)
-   find_package(Boost 1.90 REQUIRED CONFIG COMPONENTS process)
+   find_package(Boost ${Boost_VERSION} EXACT REQUIRED CONFIG COMPONENTS process)
    target_sources(forge_vm_wasm_optimizing PRIVATE
       compiler_session.cpp
       compiler_session_impl.cpp

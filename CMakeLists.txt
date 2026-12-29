@@ -123,7 +123,7 @@ endif()
 if(NOT FORGE_CONTRACT_SDK_HOST_PROFILE)
    list(APPEND _forge_boost_components charconv url program_options)
 endif()
-find_package(Boost 1.90 REQUIRED CONFIG COMPONENTS ${_forge_boost_components})
+find_package(Boost 1.91.0 EXACT REQUIRED CONFIG COMPONENTS ${_forge_boost_components})
 find_package(ZLIB REQUIRED)
 find_package(boost_stacktrace_basic ${Boost_VERSION} EXACT CONFIG QUIET HINTS "${Boost_DIR}/..")
 check_cxx_source_compiles(

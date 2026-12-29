@@ -1295,7 +1295,7 @@ target_link_libraries(test_forge_asio forge_asio Boost::included_unit_test_frame
 add_test(NAME test_forge_asio COMMAND test_forge_asio WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
 
 if(APPLE AND (FORGE_ENABLE_VM_WASM_OPTIMIZING OR FORGE_ENABLE_TLSNOTARY))
-   find_package(Boost 1.90 REQUIRED CONFIG COMPONENTS process)
+   find_package(Boost ${Boost_VERSION} EXACT REQUIRED CONFIG COMPONENTS process)
    add_executable(test_forge_asio_child_signal_registration unit/main.cpp asio/child_signal_registration_tests.cpp)
    target_link_libraries(test_forge_asio_child_signal_registration PRIVATE
       forge_asio Boost::process Boost::included_unit_test_framework)
@@ -2873,7 +2873,7 @@ add_custom_target(
          -DCMAKE_DISABLE_FIND_PACKAGE_Ngtcp2=ON
          -DCMAKE_DISABLE_FIND_PACKAGE_glaze=ON
          -DCMAKE_DISABLE_FIND_PACKAGE_Notcurses=ON
-      --test-command forge_package_asio_component
+      --test-command ${CMAKE_CTEST_COMMAND} --output-on-failure --no-tests=error
    DEPENDS test_forge_package_install
 )
 add_custom_target(
@@ -4038,7 +4038,7 @@ add_test(
          -DCMAKE_DISABLE_FIND_PACKAGE_Ngtcp2=ON
          -DCMAKE_DISABLE_FIND_PACKAGE_glaze=ON
          -DCMAKE_DISABLE_FIND_PACKAGE_Notcurses=ON
-      --test-command forge_package_asio_component
+      --test-command ${CMAKE_CTEST_COMMAND} --output-on-failure --no-tests=error
 )
 set_tests_properties(test_forge_package_asio_component PROPERTIES DEPENDS test_forge_package_install)
 add_test(

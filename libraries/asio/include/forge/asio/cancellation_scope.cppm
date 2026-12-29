@@ -22,6 +22,11 @@ module;
 #include <type_traits>
 #include <utility>
 
+// The mutex fallback can fail before a new strand has registered its service.
+#if !defined(BOOST_ASIO_HAS_STD_ATOMIC_WAIT)
+#error "Forge cancellation scopes require Boost.Asio atomic wait support (macOS 14.4 or later on Apple platforms)"
+#endif
+
 export module forge.asio.cancellation_scope;
 
 export import forge.asio.exceptions;

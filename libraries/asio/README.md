@@ -40,7 +40,11 @@ race-safe notifications and single-thread affine execution.
 
 Target: `forge_asio`.
 
-Dependencies: Boost.Asio and threads.
+The native library and installed consumers use Boost 1.91.0 with Asio atomic
+wait support (macOS deployment target 14.4 or newer). The fallback strand
+implementation allocates a mutex before it registers the strand with its
+service. An allocation failure there can leave the strand destructor without
+a valid service. Keep the producer and consumer on the same Asio configuration.
 
 ## Joined cancellation scope
 
