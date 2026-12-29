@@ -76,6 +76,8 @@ struct route {
    cache_policy cache = cache_policy::unspecified;
    std::optional<std::string> timeout_field;
    std::optional<std::uint64_t> max_response_body_bytes;
+   // Additional 2xx outcomes with the same response representation as success_status.
+   std::vector<status> alternate_success_statuses;
 };
 
 class route_builder {
@@ -113,6 +115,16 @@ class route_builder {
 
    route_builder&& success_status(status value) && {
       route_.success_status = value;
+      return std::move(*this);
+   }
+
+   /**
+    * Declare another successful outcome without changing the default.
+    * Mount rejects duplicate or incompatible statuses. A 206 stream must
+    * supply Content-Range on its own response head.
+    */
+   route_builder&& alternate_success_status(status value) && {
+      route_.alternate_success_statuses.push_back(value);
       return std::move(*this);
    }
 
