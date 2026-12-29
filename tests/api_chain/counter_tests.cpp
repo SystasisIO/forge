@@ -154,6 +154,21 @@ void test_restart(const std::filesystem::path& root, replay original, const demo
       require(forge::asio::blocking::run(client->runtime(), demo::admitted_transaction(restarted)) == next,
               "Rolled-back admission replaced the accepted transaction");
       if (original == replay::reconcile_only && !http_url.empty()) {
+         // The admission hook consumes this flag even if its write subsequently rolls back.
+         require(!reject->exchange(true), "Previous rejection did not reach the admission hook");
+         signing.wait_for_cancel->store(true);
+         bool timed_out = false;
+         try {
+            (void)forge::asio::blocking::run(client->runtime(), demo::increment(restarted, target, 9));
+         } catch (const forge::chain::api::exceptions::deadline_exceeded&) {
+            timed_out = true;
+         }
+         require(timed_out && *signing.calls == 4 && !signing.wait_for_cancel->load(),
+                 "The signing deadline must reject a valid packet returned after cancellation");
+         require(reject->load() && peer.submissions().size() == sent.size() + 1 && peer.value() == 9,
+                 "Late signer completion reached admission or delivery");
+         require(forge::asio::blocking::run(client->runtime(), demo::admitted_transaction(restarted)) == next,
+                 "Late signer completion replaced the previous admission");
          forge::asio::blocking::run(client->runtime(),
                                     demo::test_staged_http_profile(root / "staged", recovered.context.chain, first));
       }

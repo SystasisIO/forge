@@ -15,7 +15,7 @@ struct plugin::impl : std::enable_shared_from_this<impl> {
 
    explicit impl(plugin_options options);
 
-   void require_running() const;
+   void require_running(std::stop_token operation = {}) const;
    const read_profile* begin_call(const std::optional<forge::api::core::api_ref>& read_contract = {});
    void end_call(const read_profile* profile = nullptr) noexcept;
    boost::asio::awaitable<void> drain();

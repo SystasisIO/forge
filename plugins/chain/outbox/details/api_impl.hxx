@@ -2,9 +2,9 @@
 
 namespace forge::plugins::chain::outbox {
 
-class plugin::api_impl final : public forge::api::chain::runtime, public setup {
+class api_impl final : public forge::api::chain::runtime, public setup {
  public:
-   explicit api_impl(std::shared_ptr<impl> state);
+   explicit api_impl(std::shared_ptr<plugin::impl> state);
 
    void configure(std::string store, forge::chain::api::verified_client_options verification,
                   decltype(forge::api::chain::outbox::options::prepare_first_send) prepare_first_send,
@@ -19,13 +19,13 @@ class plugin::api_impl final : public forge::api::chain::runtime, public setup {
    bool same_read_profile(const std::optional<forge::api::core::api_ref>& requested,
                           const forge::api::core::api_ref& contract) const override;
    boost::asio::awaitable<void> read(forge::api::chain::destination target,
-                                    std::optional<forge::api::chain::block_reference> block, read_handler handler,
-                                    std::optional<forge::api::core::api_ref> read_contract = {}) override;
+                                     std::optional<forge::api::chain::block_reference> block, read_handler handler,
+                                     std::optional<forge::api::core::api_ref> read_contract = {}) override;
    boost::asio::awaitable<forge::chain::protocol::block_response>
    get_block(forge::api::chain::destination target, forge::chain::protocol::block_id block) override;
 
-   boost::asio::awaitable<forge::chain::transaction::builder> begin(forge::api::chain::destination target,
-      std::optional<forge::api::chain::action_options> options) override;
+   boost::asio::awaitable<forge::chain::transaction::builder>
+   begin(forge::api::chain::destination target, std::optional<forge::api::chain::action_options> options) override;
    boost::asio::awaitable<forge::chain::protocol::transaction_id>
    submit(forge::api::chain::destination target, forge::api::core::api_ref contract, std::string method,
           forge::chain::transaction::unsigned_transaction transaction) override;
@@ -33,9 +33,10 @@ class plugin::api_impl final : public forge::api::chain::runtime, public setup {
    status(forge::api::chain::destination target, forge::chain::protocol::transaction_id id) override;
 
  private:
-   const forge::chain::api::verified_client_options& verification_for(
-       const forge::api::chain::destination& target, const impl::read_profile* profile) const;
-   std::shared_ptr<impl> _state;
+   const forge::chain::api::verified_client_options& verification_for(const forge::api::chain::destination& target,
+                                                                      const plugin::impl::read_profile* profile) const;
+
+   std::shared_ptr<plugin::impl> _plugin;
 };
 
 } // namespace forge::plugins::chain::outbox

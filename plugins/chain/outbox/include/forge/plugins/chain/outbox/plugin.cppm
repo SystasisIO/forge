@@ -39,7 +39,8 @@ class plugin final : public forge::app::plugin {
 
  private:
    struct impl;
-   class api_impl;
+   friend class api_impl;
+
    std::shared_ptr<impl> _impl;
 };
 

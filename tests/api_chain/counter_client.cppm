@@ -27,6 +27,7 @@ enum class replay { reconcile_only, same_packed };
 struct signer_fixture {
    forge::crypto::asymmetric::public_key key;
    std::shared_ptr<std::atomic_uint> calls;
+   std::shared_ptr<std::atomic_bool> wait_for_cancel;
    std::function<void(forge::app::application_context&)> provide;
 };
 

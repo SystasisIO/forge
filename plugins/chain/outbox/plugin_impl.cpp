@@ -42,9 +42,12 @@ namespace forge::plugins::chain::outbox {
 
 plugin::impl::impl(plugin_options value) : options{std::move(value)} {}
 
-void plugin::impl::require_running() const {
+void plugin::impl::require_running(std::stop_token operation) const {
    if (!running || stop.stop_requested()) {
       FORGE_THROW_EXCEPTION(forge::api::core::exceptions::cancelled, "Chain outbox is stopped");
+   }
+   if (operation.stop_requested()) {
+      FORGE_THROW_EXCEPTION(forge::chain::api::exceptions::deadline_exceeded, "Chain operation stopped");
    }
 }
 

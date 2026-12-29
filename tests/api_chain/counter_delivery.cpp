@@ -59,7 +59,7 @@ forge::app::plugin_descriptor delivery_plugin(std::shared_ptr<forge::chain::api:
           co_await write.db_transaction().put(forge::db::core::family{"counter.intent"},
                                               forge::db::core::record_key{{std::byte{1}}},
                                               std::vector<std::byte>{bytes.begin(), bytes.end()});
-          if (reject && reject->load()) {
+          if (reject && reject->exchange(false)) {
              throw std::domain_error("counter admission declined");
           }
        }};
