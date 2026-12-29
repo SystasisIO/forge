@@ -6,7 +6,6 @@ module;
 #include <boost/asio/cancellation_signal.hpp>
 #include <boost/asio/cancellation_state.hpp>
 #include <boost/asio/co_spawn.hpp>
-#include <boost/asio/post.hpp>
 #include <boost/asio/steady_timer.hpp>
 #include <boost/asio/use_awaitable.hpp>
 #include <boost/scope/scope_exit.hpp>
@@ -33,14 +32,13 @@ export import forge.asio.exceptions;
 
 export namespace forge::asio {
 
-// One joined asynchronous invocation, with standard/native cancellation.
-// Sources are registered eagerly; neither the span nor its storage is retained.
-// The parent's output slot is borrowed EXCLUSIVELY until this scope and its
-// returned awaitable are destroyed. Do not install another operation on that
-// slot concurrently. Parent emit/assign/clear must obey Asio serialization;
-// request_stop() and the standard stop tokens may be used from any thread.
-// The parent cancellation state/executor must outlive the scope and all work.
-// This owner never resets the parent's filters, pending state or throw policy.
+/**
+ * Join one asynchronous operation and forward cancellation from any thread.
+ * Registration copies no source storage. The parent owns its filters and
+ * must serialize access to its cancellation slot. The scope borrows that slot
+ * exclusively until both the scope and its awaitable have been destroyed.
+ * Keep the parent and executor alive throughout that interval.
+ */
 class cancellation_scope {
  public:
    cancellation_scope(boost::asio::any_io_executor executor, std::span<const std::stop_token> sources,
@@ -54,12 +52,13 @@ class cancellation_scope {
    [[nodiscard]] std::stop_token stop_token() const noexcept;
    void request_stop() noexcept;
 
-   // Claims the single invocation eagerly and retains its state even when the
-   // returned coroutine has not been polled. External links remain active AFTER
-   // run returns, until scope destruction (for example, an opened stream).
-   // Operation receives the sticky token and must check it before external I/O.
-   // Result/exception policy belongs to the operation/caller: stopping does not
-   // automatically discard a successful result. Timeout merely requests stop.
+   /**
+    * Claim the only invocation immediately, even before the awaitable is polled.
+    * Source registrations remain active until scope destruction so an opened
+    * stream can still observe cancellation. Check the token before external I/O.
+    * A timeout requests cancellation. The caller decides whether to accept
+    * a successful result that arrives after that request.
+    */
    template <typename Result, typename Action>
    boost::asio::awaitable<Result> run(Action operation, std::optional<std::chrono::milliseconds> timeout = {}) {
       return execute<Result>(claim(), std::make_shared<Action>(std::move(operation)), timeout);
@@ -79,10 +78,22 @@ class cancellation_scope {
       auto invoke = [target, stopping, operation = std::move(operation),
                      timeout]() mutable -> boost::asio::awaitable<Result> {
          const auto signal = std::make_shared<boost::asio::cancellation_signal>();
-         const auto propagate = std::stop_callback{
-             stopping->get_token(), [target, signal] {
-                boost::asio::post(target, [signal] { signal->emit(boost::asio::cancellation_type::all); });
-             }};
+         /**
+          * Arm before registration since a stopped token invokes its callback inline.
+          * Destroying the timer cancels the existing wait without allocating a post
+          * on the requesting thread. The callback unregisters and joins before wake
+          * leaves scope. Only the strand can emit, and a normal return retires the
+          * signal before the timer's queued completion can run.
+          */
+         auto wake = std::optional<boost::asio::steady_timer>{
+             std::in_place, target, boost::asio::steady_timer::time_point::max()};
+         wake->async_wait([pending = std::weak_ptr{signal}](const boost::system::error_code&) {
+            if (const auto active = pending.lock()) {
+               active->emit(boost::asio::cancellation_type::all);
+            }
+         });
+         const auto propagate = std::stop_callback{stopping->get_token(), [&wake]() noexcept { wake.reset(); }};
+
          auto deadline = boost::asio::steady_timer{target};
          const auto armed = std::make_shared<std::atomic_bool>(false);
          const auto disarm = boost::scope::scope_exit([armed] {

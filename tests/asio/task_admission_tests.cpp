@@ -25,7 +25,12 @@
 #include <boost/asio/co_spawn.hpp>
 #include <boost/asio/cancellation_signal.hpp>
 #include <boost/asio/cancellation_state.hpp>
+#include <boost/asio/error.hpp>
 #include <boost/asio/io_context.hpp>
+#include <boost/asio/redirect_error.hpp>
+#include <boost/asio/steady_timer.hpp>
+#include <boost/asio/this_coro.hpp>
+#include <boost/asio/use_awaitable.hpp>
 #include <boost/asio/post.hpp>
 #include <boost/asio/strand.hpp>
 #include <boost/asio/use_future.hpp>
@@ -596,4 +601,39 @@ BOOST_AUTO_TEST_CASE(cancellation_scope_constructor_failure_retires_each_registe
       rejected += exercise_cancellation_constructor(ordinal).second ? 1U : 0U;
    }
    BOOST_CHECK_GT(rejected, 0U);
+}
+
+BOOST_AUTO_TEST_CASE(cancellation_scope_external_stop_needs_no_allocation_and_joins_the_child) {
+   auto context = boost::asio::io_context{};
+   auto origin = std::stop_source{};
+   auto scope = forge::asio::cancellation_scope{context.get_executor(), std::array{origin.get_token()}, {}};
+   auto owner = std::make_shared<int>(0);
+   const auto lifetime = std::weak_ptr{owner};
+   auto operation = [owner = std::move(owner)](std::stop_token stop) -> boost::asio::awaitable<bool> {
+      auto timer = boost::asio::steady_timer{co_await boost::asio::this_coro::executor, std::chrono::seconds{5}};
+      auto error = boost::system::error_code{};
+      co_await timer.async_wait(boost::asio::redirect_error(boost::asio::use_awaitable, error));
+      co_return error == boost::asio::error::operation_aborted && stop.stop_requested();
+   };
+   auto result = boost::asio::co_spawn(context, scope.run<bool>(std::move(operation)), boost::asio::use_future);
+
+   // Drain initiation on this thread so the external requester sees a suspended child.
+   context.poll();
+   BOOST_REQUIRE(!lifetime.expired());
+   BOOST_REQUIRE(result.wait_for(std::chrono::seconds{0}) == std::future_status::timeout);
+   auto allocations = std::size_t{};
+   auto requester = std::thread{[&] {
+      const auto failure = allocation_failure{1};
+      origin.request_stop();
+      allocations = failure.calls();
+   }};
+   requester.join();
+   BOOST_CHECK_EQUAL(allocations, 0U);
+   BOOST_CHECK(scope.stop_token().stop_requested());
+   BOOST_CHECK(!lifetime.expired());
+
+   context.run_for(std::chrono::seconds{2});
+   BOOST_REQUIRE(result.wait_for(std::chrono::seconds{0}) == std::future_status::ready);
+   BOOST_CHECK(result.get());
+   BOOST_CHECK(lifetime.expired());
 }

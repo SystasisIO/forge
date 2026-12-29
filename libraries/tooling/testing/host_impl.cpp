@@ -490,7 +490,9 @@ invocation_result host::impl::invoke(std::span<const std::uint8_t> code, std::ui
       rollback_invocation();
       std::rethrow_exception(failure);
    }
-   return result_;
+   // Returning a committed invocation must not allocate or throw.
+   static_assert(std::is_nothrow_move_constructible_v<invocation_result>);
+   return std::move(result_);
 }
 
 #if defined(FORGE_TOOLING_TESTING_EXPRESSION)
