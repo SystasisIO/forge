@@ -217,6 +217,42 @@ BOOST_AUTO_TEST_CASE(activation_conversion_preserves_all_admitted_collection_and
    BOOST_TEST(values["unsigned_list"].get_array()[1].is_uint64());
    BOOST_TEST(values["signed_map"].get_object()["a"].as_int64() == -7);
    BOOST_TEST(values["unsigned_map"].get_object()["b"].is_uint64());
+
+   const auto variables = std::array{expression::variable{"signed", expression::type::int64},
+                                     expression::variable{"unsigned", expression::type::uint64},
+                                     expression::variable{"flag", expression::type::boolean},
+                                     expression::variable{"text", expression::type::string},
+                                     expression::variable{"signed_list", expression::type::list_int64},
+                                     expression::variable{"unsigned_list", expression::type::list_uint64},
+                                     expression::variable{"signed_map", expression::type::map_int64},
+                                     expression::variable{"unsigned_map", expression::type::map_uint64}};
+   auto runtime = expression::runtime{{.helper = FORGE_EXPRESSION_WORKER}};
+   const auto program = expression::program{
+       runtime, "signed == -1 && unsigned == 2u && flag && text == 'value' && "
+                "signed_list[0] == -3 && unsigned_list[1] == 6u && signed_map['a'] == -7 && unsigned_map['b'] == 8u",
+       variables};
+   const auto expected = forge::core::conversion<expression::result>{program.evaluate(values)}.finish();
+   const auto request = forge::raw::pack(expression::calculation{program.artifact(), inputs});
+   auto host = testing::host{runtime};
+
+   // Keep the three-byte signed LEB128 immediates so the WASM body length stays valid.
+   constexpr auto is_buffer_limit = [](std::size_t offset) {
+      return code[offset] == 0x41 && code[offset + 1] == 0x80 && code[offset + 2] == 0x80 && code[offset + 3] == 0x08;
+   };
+   static_assert(is_buffer_limit(258) && is_buffer_limit(334) && is_buffer_limit(338));
+   auto in_place = code;
+   in_place[261] = 0; // set_action_return_value reads at the request address.
+   in_place[337] = 0; // expression_evaluate_v1 writes at the same address.
+   auto short_output = in_place;
+   short_output[339] = 0x81;
+   short_output[341] = 0; // Capacity of one byte.
+   BOOST_CHECK_THROW(host.invoke(short_output, 7U, 7U, 2U, request), expression::exceptions::resource_exhausted);
+   BOOST_TEST(!host.find_table(7U, 7U, 17U).has_value());
+
+   const auto bytes = host.invoke(in_place, 7U, 7U, 2U, request).return_value;
+   const auto actual = forge::raw::unpack_exact<expression::result>(bytes);
+   BOOST_TEST(std::get<bool>(actual.value));
+   BOOST_CHECK(actual == expected);
 }
 
 BOOST_AUTO_TEST_CASE(host_deadline_bounds_a_stalled_native_import) {
