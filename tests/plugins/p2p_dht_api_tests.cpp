@@ -198,6 +198,26 @@ boost::asio::awaitable<bool> wait_for_dht_server(std::shared_ptr<node_plugin::di
    }
 }
 
+// ADD_PROVIDER has no reply, so the sender can finish before the server stores the record.
+boost::asio::awaitable<bool> wait_for_provider(std::shared_ptr<node_plugin::dht_api> server,
+                                              p2p::dht::key key, p2p::peer_id expected) {
+   const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{5};
+   auto timer = boost::asio::steady_timer{co_await boost::asio::this_coro::executor};
+   for (;;) {
+      const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(
+          deadline - std::chrono::steady_clock::now());
+      if (remaining.count() <= 0) {
+         co_return false;
+      }
+      const auto found = co_await server->find_providers(providers, key, {.requested_count = 2, .timeout = remaining});
+      if (std::ranges::any_of(found, [&](const auto& peer) { return peer.id == expected; })) {
+         co_return true;
+      }
+      timer.expires_at(std::min(deadline, std::chrono::steady_clock::now() + std::chrono::milliseconds{10}));
+      co_await timer.async_wait(boost::asio::use_awaitable);
+   }
+}
+
 template <typename Exception>
 void check_closed_admission(forge::asio::runtime& runtime, node_plugin::dht_api& api) {
    const auto peer = p2p::make_peer_id({.type = p2p::public_key::type::ed25519,
@@ -507,6 +527,9 @@ BOOST_AUTO_TEST_CASE(p2p_client_only_provider_discovery_hands_complete_addrinfo_
    const auto key = p2p::make_dht_key(forge::multiformats::multihash::sha2_256(
       std::vector<std::uint8_t>{'h', 'i', 'n', 't'}).encode());
    auto registration = forge::asio::blocking::run(provider.runtime(), dht_handle(provider)->provide(providers, key));
+   const auto server_dht = dht_handle(server);
+   BOOST_REQUIRE(forge::asio::blocking::run(server.runtime(),
+      wait_for_provider(server_dht.shared(), key, provider_node->local_peer())));
    auto reader = dht_application{"hint-dht-independent-reader"};
    reader.configure(configured_client());
    forge::asio::blocking::run(reader.runtime(), reader.startup());
@@ -544,6 +567,8 @@ BOOST_AUTO_TEST_CASE(p2p_client_only_provider_discovery_hands_complete_addrinfo_
    BOOST_REQUIRE(forge::asio::blocking::run(other.runtime(),
       wait_for_dht_server(other_diagnostics.shared(), server_node->local_peer())));
    auto second = forge::asio::blocking::run(other.runtime(), dht_handle(other)->provide(providers, key));
+   BOOST_REQUIRE(forge::asio::blocking::run(server.runtime(),
+      wait_for_provider(server_dht.shared(), key, node_handle(other)->local_peer())));
    for (auto* host : {&server, &reader}) {
       auto lookup = dht_handle(*host);
       const auto all = forge::asio::blocking::run(host->runtime(),

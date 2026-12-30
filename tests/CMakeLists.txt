@@ -1824,7 +1824,9 @@ set_tests_properties(test_forge_p2p_autorelay PROPERTIES TIMEOUT 120)
 add_executable(
    test_forge_p2p_path_management
    unit/main.cpp
+   fixtures/local_dns_server.cpp
    quic_p2p/libp2p_identity_fixture.cpp
+   quic_p2p/node_session_tests.cpp
    quic_p2p/stream_security_tests.cpp
    quic_p2p/coordinated_transport_tests.cpp
    quic_p2p/coordinated_node_tests.cpp

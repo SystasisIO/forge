@@ -170,7 +170,7 @@
         ]
       },
       "header_features": {},
-      "sha256": "d74ccefec674a418e2579a1d30ea2d567a07f9e8c6624afcda82f004870d2f86",
+      "sha256": "0221906a0e782f9bf8dab1e807b6291acddce0bc59c761dce8f24316f5fb98ba",
       "feature_ids": [
         "addressing.dnsaddr",
         "dialing.happy_eyeballs",
@@ -474,7 +474,7 @@
       "owner": "net.p2p.node",
       "normal_activation": "session_handshake",
       "configuration":
-          "programmatic identity options; official plugin resolves certificate and private key through Crypto Secrets",
+          "The official plugin resolves the certificate and private key through Crypto Secrets for programmatic identity options. Schema and Variant preserve an empty peer_id, which identity validation rejects.",
       "resource_ownership": "transport handshake and session admission",
       "persistence": "authenticated peer identity is recorded by peer_store",
       "maintenance": "per-session handshake only",
@@ -485,7 +485,8 @@
       "evidence": {
         "layers": [ "codec", "state_machine", "raw_node", "donor_interop" ],
         "source_paths": [
-          "libraries/net/p2p/identity.cpp",
+          "libraries/net/p2p/include/forge/net/p2p/identity.cppm", "libraries/net/p2p/identity.cpp",
+          "tests/quic_p2p/identity_codec_tests.cpp",
           "libraries/net/p2p/stream_upgrade.cpp",
           "libraries/net/p2p/libp2p_tls.cpp",
           "libraries/net/p2p/node.cpp",
@@ -497,7 +498,10 @@
           "tests/libp2p_interop/private_profile_evidence.py",
           "plugins/net/p2p/node/plugin.cpp"
         ],
-        "tests": [ "test_forge_stcp", "test_forge_quic_p2p", "test_forge_p2p_path_management", "test_forge_libp2p_interop" ],
+        "tests": [
+          "test_forge_p2p_identity_codecs", "test_forge_stcp", "test_forge_quic_p2p",
+          "test_forge_p2p_path_management", "test_forge_libp2p_interop"
+        ],
         "donor_sources": [ "docs/donors/fcl-p2p-libp2p-foundation-v1.md" ],
         "donor_cases": [ "interop.live_ping_identify_relay" ]
       }
@@ -781,7 +785,8 @@
       "state": "partial",
       "owner": "net.p2p.node",
       "normal_activation": "node_lifecycle_and_explicit_record_operations",
-      "configuration": "isolated fixed Amino and product-owned custom profiles with explicit capabilities",
+      "configuration":
+          "Fixed Amino and product-owned custom profiles isolate capabilities. The optional allowed_providers filter applies to local and remote find_providers results before the requested_count limit. Routing and authentication are unchanged.",
       "resource_ownership": "bounded per-profile routing, iterative queries, record store and provider registrations",
       "persistence": "validated values and provider records use async dht::record_store persistence",
       "maintenance": "node-owned routing refresh, expiry pruning and jittered local provider republish",
@@ -793,11 +798,13 @@
       "evidence": {
         "layers": [ "codec", "state_machine", "raw_node", "official_plugin", "restart_scale", "adversarial", "donor_interop" ],
         "source_paths": [
+          "libraries/net/p2p/include/forge/net/p2p/dht.cppm", "plugins/net/p2p/node/dht_api_impl.cpp",
+          "tests/plugins/p2p_dht_api_tests.cpp",
           "libraries/net/p2p/dht.cpp", "libraries/net/p2p/dht_record_store.cpp",
           "libraries/net/p2p/dht_routing_refresh.cpp", "libraries/net/p2p/node_dht.cpp",
           "libraries/net/p2p/ipns.cpp", "plugins/net/p2p/node/object_dht_record_store_adapter.cpp"
         ],
-        "tests": [ "test_forge_quic_p2p", "test_forge_plugins_db_store", "test_forge_libp2p_interop" ],
+        "tests": [ "test_forge_quic_p2p", "test_forge_plugins", "test_forge_plugins_db_store", "test_forge_libp2p_interop" ],
         "donor_sources": [ "docs/donors/fcl-p2p-dht-rendezvous-v1.md" ],
         "donor_cases": [
           "dht.message_codec_and_provider_records", "dht.iterative_lookup_and_provider_publication",

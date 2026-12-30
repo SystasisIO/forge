@@ -33,7 +33,6 @@
 #include <boost/asio/cancellation_type.hpp>
 #include <boost/asio/detached.hpp>
 #include <boost/asio/ip/address.hpp>
-#include <boost/asio/ip/host_name.hpp>
 #include <boost/asio/ip/udp.hpp>
 #include <boost/asio/post.hpp>
 #include <boost/asio/redirect_error.hpp>
@@ -978,13 +977,13 @@ BOOST_AUTO_TEST_CASE(quic_transport_roundtrips_dns_address_family) {
 
 BOOST_AUTO_TEST_CASE(quic_transport_dns4_connector_uses_ipv4_resolution) {
    auto runtime = forge::asio::runtime{forge::asio::runtime_options{.worker_threads = 2}};
-   auto server = listener{runtime, endpoint{.host = "0.0.0.0", .port = 0}, loopback_server_options()};
+   auto server = listener{runtime, endpoint{.host = "127.0.0.1", .port = 0}, loopback_server_options()};
    auto accepted = boost::asio::co_spawn(runtime.context(), server.async_accept(), boost::asio::use_future);
    auto client = make_session_connector(runtime, loopback_client_options());
    const auto remote = forge::net::transport::endpoint{
        .host_type = forge::net::transport::endpoint::host_kind::dns4,
        .protocol = forge::net::transport::endpoint::protocol_kind::quic_v1,
-       .host = boost::asio::ip::host_name(),
+       .host = "localhost",
        .port = server.local_endpoint().port,
    };
 
@@ -997,6 +996,7 @@ BOOST_AUTO_TEST_CASE(quic_transport_dns4_connector_uses_ipv4_resolution) {
    BOOST_TEST(static_cast<int>(client_connection.remote_endpoint.host_type) ==
               static_cast<int>(forge::net::transport::endpoint::host_kind::ip4));
    BOOST_TEST(selected.is_v4());
+   BOOST_TEST(selected.is_loopback());
 
    run_with_deadline(runtime, client_connection.session.async_close(), std::chrono::milliseconds{5'000},
                      "DNS4 QUIC transport client close");
