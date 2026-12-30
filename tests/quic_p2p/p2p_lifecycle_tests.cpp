@@ -514,7 +514,11 @@ BOOST_AUTO_TEST_CASE(p2p_logging_source_sites_use_constant_routes_and_never_seri
             const auto end = text.find(';', start);
             BOOST_REQUIRE(end != std::string::npos);
             const auto call = text.substr(start, end - start);
-            BOOST_TEST(std::regex_search(call, route));
+            if (call.find("\"p2p.memory_reservation_failed\"") != std::string::npos) {
+               BOOST_TEST(call.starts_with("wlog(\"forge.net.p2p.resources\","));
+            } else {
+               BOOST_TEST(std::regex_search(call, route));
+            }
             BOOST_TEST(call.find("(\"event\",") != std::string::npos);
             if (call.find("\"topology.failed\"") != std::string::npos ||
                 call.find("\"topology.stopped_unexpectedly\"") != std::string::npos) {

@@ -516,13 +516,14 @@ generated_identity generate_test_identity(std::string_view subject_alt_name) {
    BOOST_REQUIRE(X509_gmtime_adj(X509_getm_notAfter(certificate.get()), 60 * 60) != nullptr);
    BOOST_REQUIRE(X509_set_pubkey(certificate.get(), key.get()) == 1);
 
-   auto* name = X509_get_subject_name(certificate.get());
+   auto name = std::unique_ptr<X509_NAME, decltype(&X509_NAME_free)>{X509_NAME_new(), X509_NAME_free};
    BOOST_REQUIRE(name != nullptr);
    const auto common_name = std::string{"forge-quic-test"};
-   BOOST_REQUIRE(X509_NAME_add_entry_by_txt(name, "CN", MBSTRING_ASC,
+   BOOST_REQUIRE(X509_NAME_add_entry_by_txt(name.get(), "CN", MBSTRING_ASC,
                                             reinterpret_cast<const unsigned char*>(common_name.data()),
                                             static_cast<int>(common_name.size()), -1, 0) == 1);
-   BOOST_REQUIRE(X509_set_issuer_name(certificate.get(), name) == 1);
+   BOOST_REQUIRE(X509_set_subject_name(certificate.get(), name.get()) == 1);
+   BOOST_REQUIRE(X509_set_issuer_name(certificate.get(), name.get()) == 1);
    add_certificate_extension(certificate.get(), NID_basic_constraints, "critical,CA:TRUE");
    add_certificate_extension(certificate.get(), NID_subject_alt_name, subject_alt_name);
    BOOST_REQUIRE(X509_sign(certificate.get(), key.get(), EVP_sha256()) > 0);

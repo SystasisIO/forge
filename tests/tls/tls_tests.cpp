@@ -81,12 +81,13 @@ using bio_ptr = std::unique_ptr<BIO, bio_deleter>;
    BOOST_REQUIRE(X509_gmtime_adj(X509_getm_notAfter(certificate.get()), 60 * 60));
    BOOST_REQUIRE_EQUAL(X509_set_pubkey(certificate.get(), key), 1);
 
-   auto* subject = X509_get_subject_name(certificate.get());
+   auto subject = std::unique_ptr<X509_NAME, decltype(&X509_NAME_free)>{X509_NAME_new(), X509_NAME_free};
    BOOST_REQUIRE(subject);
-   BOOST_REQUIRE_EQUAL(X509_NAME_add_entry_by_txt(subject, "CN", MBSTRING_ASC,
+   BOOST_REQUIRE_EQUAL(X509_NAME_add_entry_by_txt(subject.get(), "CN", MBSTRING_ASC,
                                                   reinterpret_cast<const unsigned char*>("forge tls test"), -1, -1, 0),
                        1);
-   BOOST_REQUIRE_EQUAL(X509_set_issuer_name(certificate.get(), subject), 1);
+   BOOST_REQUIRE_EQUAL(X509_set_subject_name(certificate.get(), subject.get()), 1);
+   BOOST_REQUIRE_EQUAL(X509_set_issuer_name(certificate.get(), subject.get()), 1);
    BOOST_REQUIRE(X509_sign(certificate.get(), key, EVP_sha256()));
    return certificate;
 }

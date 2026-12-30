@@ -169,10 +169,11 @@ void add_extension(X509* certificate, X509* issuer, int nid, std::string_view va
        X509_set_pubkey(certificate.get(), subject_key) != 1) {
       throw std::runtime_error{"could not create TLS test certificate"};
    }
-   auto* subject = X509_get_subject_name(certificate.get());
-   if (!subject || X509_NAME_add_entry_by_txt(subject, "CN", MBSTRING_ASC,
+   auto subject = std::unique_ptr<X509_NAME, decltype(&X509_NAME_free)>{X509_NAME_new(), X509_NAME_free};
+   if (!subject || X509_NAME_add_entry_by_txt(subject.get(), "CN", MBSTRING_ASC,
                                               reinterpret_cast<const unsigned char*>(common_name.data()),
-                                              static_cast<int>(common_name.size()), -1, 0) != 1) {
+                                              static_cast<int>(common_name.size()), -1, 0) != 1 ||
+       X509_set_subject_name(certificate.get(), subject.get()) != 1) {
       throw std::runtime_error{"could not sign TLS test certificate"};
    }
    if (issuer == nullptr) {
@@ -854,14 +855,17 @@ BOOST_AUTO_TEST_CASE(http_mtls_wallet_lifecycle_authorization_and_secret_redacti
       BOOST_TEST(response.body().find("redaction-secret-sentinel") == std::string::npos);
       BOOST_TEST(response.body().find(path) == std::string::npos);
    }
+   const auto status = R"({"wallet":"alice"})";
+   const auto allowed = forge::asio::blocking::run(runtime, client.async_post_json("/v1/wallet/status", status));
+   BOOST_TEST(allowed.result_int() == 200U);
+
+   // The caller comes from the TLS certificate. The strict wallet body rejects a supplied caller.
    const auto injected = forge::asio::blocking::run(
        runtime,
        client.async_post_json(
            "/v1/wallet/status",
            R"({"wallet":"alice","caller":{"source":"tls_certificate","fingerprint":"redaction-secret-sentinel"}})"));
-   // A server-supplied caller in a body is ignored, never trusted. The real
-   // certificate is authorized, so this request is allowed under its identity.
-   BOOST_TEST(injected.result_int() == 200U);
+   BOOST_TEST(injected.result_int() == 422U);
    BOOST_TEST(injected.body().find("redaction-secret-sentinel") == std::string::npos);
 
    client_options.certificate_chain_pem = material.unlisted_client.certificate;
@@ -874,12 +878,15 @@ BOOST_AUTO_TEST_CASE(http_mtls_wallet_lifecycle_authorization_and_secret_redacti
    auto unlisted_api = forge::asio::blocking::run(runtime, forge::api::http::remote<wallet::api>(unlisted));
    BOOST_CHECK_THROW(forge::asio::blocking::run(runtime, unlisted_api->status({"alice"}, spoofed)),
                      wallet::exceptions::permission_denied);
+   const auto denied = forge::asio::blocking::run(runtime, unlisted.async_post_json("/v1/wallet/status", status));
+   BOOST_TEST(denied.result_int() == 403U);
    const auto forged = forge::asio::blocking::run(
        runtime,
        unlisted.async_post_json("/v1/wallet/status",
                                 "{\"wallet\":\"alice\",\"caller\":{\"source\":\"tls_certificate\",\"fingerprint\":\"" +
                                     fingerprint + "\"}}"));
-   BOOST_TEST(forged.result_int() == 403U);
+   BOOST_TEST(forged.result_int() == 422U);
+   BOOST_TEST(forged.body().find(fingerprint) == std::string::npos);
    BOOST_TEST(!tls_handshake_succeeds(wait_for_port(server), nullptr).request_completed);
    const auto oversized =
        forge::asio::blocking::run(runtime, client.async_post_json("/v1/wallet/import_key", std::string(9000, 'x')));

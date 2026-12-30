@@ -87,11 +87,12 @@ inline identity make_identity() {
       X509_gmtime_adj(X509_getm_notBefore(cert.get()), -60);
       X509_gmtime_adj(X509_getm_notAfter(cert.get()), 86400);
       check(X509_set_pubkey(cert.get(), key) == 1, "test certificate key failed");
-      auto* subject = X509_get_subject_name(cert.get());
-      check(X509_NAME_add_entry_by_txt(subject, "CN", MBSTRING_ASC, reinterpret_cast<const unsigned char*>(name), -1,
-                                       -1, 0) == 1,
+      auto subject = std::unique_ptr<X509_NAME, decltype(&X509_NAME_free)>{X509_NAME_new(), X509_NAME_free};
+      check(subject && X509_NAME_add_entry_by_txt(subject.get(), "CN", MBSTRING_ASC,
+                                                  reinterpret_cast<const unsigned char*>(name), -1, -1, 0) == 1 &&
+                X509_set_subject_name(cert.get(), subject.get()) == 1,
             "test subject failed");
-      X509_set_issuer_name(cert.get(), issuer ? X509_get_subject_name(issuer) : subject);
+      X509_set_issuer_name(cert.get(), issuer ? X509_get_subject_name(issuer) : subject.get());
       auto context = X509V3_CTX{};
       X509V3_set_ctx(&context, issuer ? issuer : cert.get(), cert.get(), nullptr, nullptr, 0);
       auto extension = [&](int nid, const char* text) {

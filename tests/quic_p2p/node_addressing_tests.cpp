@@ -154,7 +154,7 @@ class ipv4_dial_gate final : public p2p::connection_gater {
 class stalled_ipv6_peer final {
  public:
    stalled_ipv6_peer(forge::asio::runtime& runtime, std::uint16_t port)
-       : state_(std::make_shared<state>(runtime, port)), accepted(state_->accepted.get_future()),
+       : state_(std::make_shared<state>(runtime, port)), handshake_started(state_->handshake_started.get_future()),
          finished(asio::co_spawn(state_->executor, run(state_), asio::use_future)) {}
 
    ~stalled_ipv6_peer() {
@@ -186,21 +186,25 @@ class stalled_ipv6_peer final {
       asio::strand<asio::io_context::executor_type> executor;
       tcp::acceptor acceptor;
       tcp::socket socket;
-      std::promise<void> accepted;
+      std::promise<void> handshake_started;
    };
 
    static asio::awaitable<std::size_t> run(std::shared_ptr<state> state) {
       co_await state->acceptor.async_accept(state->socket, asio::use_awaitable);
       state->acceptor.close();
-      state->accepted.set_value();
       auto received = std::size_t{};
       auto buffer = std::array<std::uint8_t, 4096>{};
       // Consume handshake bytes without replying. Only client terminal close
       // ends the successful path; no timer closes the accepted socket for it.
       for (;;) {
          auto error = boost::system::error_code{};
-         received += co_await state->socket.async_read_some(asio::buffer(buffer),
-                                                           asio::redirect_error(asio::use_awaitable, error));
+         const auto count = co_await state->socket.async_read_some(
+             asio::buffer(buffer), asio::redirect_error(asio::use_awaitable, error));
+         // TCP accept can precede the first handshake write. Cancel only after the peer observes it.
+         if (received == 0 && count != 0) {
+            state->handshake_started.set_value();
+         }
+         received += count;
          if (error == asio::error::eof || error == asio::error::connection_reset) {
             state->socket.close();
             co_return received;
@@ -214,7 +218,7 @@ class stalled_ipv6_peer final {
    std::shared_ptr<state> state_;
 
  public:
-   std::future<void> accepted;
+   std::future<void> handshake_started;
    std::future<std::size_t> finished;
    std::uint16_t port() const { return state_->acceptor.local_endpoint().port(); }
 };
@@ -446,8 +450,8 @@ BOOST_AUTO_TEST_CASE(p2p_dual_stack_dns_tcp_race_preserves_logical_ownership_and
                  .expected_peer = server.local_peer(), .allow_relay = false, .timeout = 20s,
                  .direct_attempt_timeout = 15s, .max_direct_endpoints = 2, .allow_hole_punch = false}),
              asio::use_future);
-         BOOST_REQUIRE(stalled.accepted.wait_until(started + 5s) == std::future_status::ready);
-         stalled.accepted.get();
+         BOOST_REQUIRE(stalled.handshake_started.wait_until(started + 5s) == std::future_status::ready);
+         stalled.handshake_started.get();
          BOOST_REQUIRE(gate->entered.wait_until(started + 5s) == std::future_status::ready);
          gate->entered.get();
          BOOST_TEST(gate->peer_calls.load() == 1U);
@@ -662,7 +666,8 @@ BOOST_AUTO_TEST_CASE(operation_hints_direct_deadline_and_cancellation_join_nativ
          p2p::builtins::ping, {.allow_relay = false, .timeout = cancel ? 3s : 400ms,
             .allow_hole_punch = false, .address_hints = {hint}}),
          boost::asio::bind_cancellation_slot(signal.slot(), boost::asio::use_future));
-      BOOST_REQUIRE(stalled.accepted.wait_for(2s) == std::future_status::ready);
+      BOOST_REQUIRE(stalled.handshake_started.wait_for(2s) == std::future_status::ready);
+      stalled.handshake_started.get();
       if (cancel) boost::asio::post(executor, [&] { signal.emit(boost::asio::cancellation_type::all); });
       BOOST_REQUIRE(opened.wait_for(2s) == std::future_status::ready);
       try { static_cast<void>(opened.get()); BOOST_FAIL("stalled hinted handshake unexpectedly opened"); }

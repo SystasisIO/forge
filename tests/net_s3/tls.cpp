@@ -65,11 +65,12 @@ certificate_ptr make_certificate(EVP_PKEY* key, X509* issuer, EVP_PKEY* issuer_k
                X509_gmtime_adj(X509_getm_notAfter(certificate.get()), 3600) &&
                X509_set_pubkey(certificate.get(), key) == 1,
            "S3 TLS fixture certificate setup failed");
-   auto* subject = X509_get_subject_name(certificate.get());
+   auto subject = std::unique_ptr<X509_NAME, decltype(&X509_NAME_free)>{X509_NAME_new(), X509_NAME_free};
    const auto* name = issuer ? "127.0.0.1" : "S3 test CA";
-   require(X509_NAME_add_entry_by_txt(subject, "CN", MBSTRING_ASC,
-                                    reinterpret_cast<const unsigned char*>(name), -1, -1, 0) == 1 &&
-               X509_set_issuer_name(certificate.get(), issuer ? X509_get_subject_name(issuer) : subject) == 1,
+   require(subject && X509_NAME_add_entry_by_txt(subject.get(), "CN", MBSTRING_ASC,
+                                               reinterpret_cast<const unsigned char*>(name), -1, -1, 0) == 1 &&
+               X509_set_subject_name(certificate.get(), subject.get()) == 1 &&
+               X509_set_issuer_name(certificate.get(), issuer ? X509_get_subject_name(issuer) : subject.get()) == 1,
            "S3 TLS fixture certificate name setup failed");
    X509V3_CTX context;
    X509V3_set_ctx(&context, issuer ? issuer : certificate.get(), certificate.get(), nullptr, nullptr, 0);

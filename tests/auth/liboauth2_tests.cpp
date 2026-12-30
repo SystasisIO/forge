@@ -121,10 +121,11 @@ tls_identity make_tls_identity() {
            ASN1_INTEGER_set(X509_get_serialNumber(cert.get()), 1) == 1 &&
            X509_gmtime_adj(X509_getm_notBefore(cert.get()), -60) &&
            X509_gmtime_adj(X509_getm_notAfter(cert.get()), 3600) && X509_set_pubkey(cert.get(), key.get()) == 1);
-   auto* subject = X509_get_subject_name(cert.get());
-   require(X509_NAME_add_entry_by_txt(subject, "CN", MBSTRING_ASC, reinterpret_cast<const unsigned char*>("auth-test"),
-                                      -1, -1, 0) == 1 &&
-           X509_set_issuer_name(cert.get(), subject) == 1);
+   auto subject = std::unique_ptr<X509_NAME, decltype(&X509_NAME_free)>{X509_NAME_new(), X509_NAME_free};
+   require(subject && X509_NAME_add_entry_by_txt(subject.get(), "CN", MBSTRING_ASC,
+                                               reinterpret_cast<const unsigned char*>("auth-test"), -1, -1, 0) == 1 &&
+           X509_set_subject_name(cert.get(), subject.get()) == 1 &&
+           X509_set_issuer_name(cert.get(), subject.get()) == 1);
    X509V3_CTX extensions{};
    X509V3_set_ctx(&extensions, cert.get(), cert.get(), nullptr, nullptr, 0);
    for (const auto& [name, text] :

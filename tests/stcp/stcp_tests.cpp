@@ -239,11 +239,14 @@ void add_extension(X509* certificate, X509* issuer, int nid, std::string_view va
    X509_gmtime_adj(X509_getm_notAfter(certificate.get()), 24 * 60 * 60);
    X509_set_pubkey(certificate.get(), subject_key);
 
-   auto* name = X509_get_subject_name(certificate.get());
-   X509_NAME_add_entry_by_txt(name, "CN", MBSTRING_ASC, reinterpret_cast<const unsigned char*>(common_name.data()),
-                              static_cast<int>(common_name.size()), -1, 0);
+   auto name = std::unique_ptr<X509_NAME, decltype(&X509_NAME_free)>{X509_NAME_new(), X509_NAME_free};
+   BOOST_REQUIRE(name);
+   BOOST_REQUIRE(X509_NAME_add_entry_by_txt(name.get(), "CN", MBSTRING_ASC,
+                                            reinterpret_cast<const unsigned char*>(common_name.data()),
+                                            static_cast<int>(common_name.size()), -1, 0) == 1);
+   BOOST_REQUIRE(X509_set_subject_name(certificate.get(), name.get()) == 1);
    if (issuer == nullptr) {
-      X509_set_issuer_name(certificate.get(), name);
+      X509_set_issuer_name(certificate.get(), name.get());
       issuer = certificate.get();
       issuer_key = subject_key;
    } else {

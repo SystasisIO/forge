@@ -140,11 +140,13 @@ identity_fixture make_identity_fixture(std::string_view common_name) {
        X509_set_pubkey(certificate.get(), key.get()) != 1) {
       throw std::runtime_error{"failed to configure test identity certificate"};
    }
-   auto* name = X509_get_subject_name(certificate.get());
+   auto name = std::unique_ptr<X509_NAME, decltype(&X509_NAME_free)>{X509_NAME_new(), X509_NAME_free};
    if (name == nullptr ||
-       X509_NAME_add_entry_by_txt(name, "CN", MBSTRING_ASC, reinterpret_cast<const unsigned char*>(common_name.data()),
+       X509_NAME_add_entry_by_txt(name.get(), "CN", MBSTRING_ASC,
+                                  reinterpret_cast<const unsigned char*>(common_name.data()),
                                   static_cast<int>(common_name.size()), -1, 0) != 1 ||
-       X509_set_issuer_name(certificate.get(), name) != 1) {
+       X509_set_subject_name(certificate.get(), name.get()) != 1 ||
+       X509_set_issuer_name(certificate.get(), name.get()) != 1) {
       throw std::runtime_error{"failed to configure test identity subject"};
    }
 

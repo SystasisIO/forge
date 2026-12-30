@@ -91,12 +91,14 @@ identity make_identity() {
    BOOST_REQUIRE(X509_gmtime_adj(X509_getm_notBefore(certificate.get()), -60));
    BOOST_REQUIRE(X509_gmtime_adj(X509_getm_notAfter(certificate.get()), 3600));
    BOOST_REQUIRE_EQUAL(X509_set_pubkey(certificate.get(), key.get()), 1);
-   auto* subject = X509_get_subject_name(certificate.get());
+   auto subject = std::unique_ptr<X509_NAME, decltype(&X509_NAME_free)>{X509_NAME_new(), X509_NAME_free};
+   BOOST_REQUIRE(subject);
    constexpr auto hostname = "response-limit.test";
-   BOOST_REQUIRE_EQUAL(X509_NAME_add_entry_by_txt(subject, "CN", MBSTRING_ASC,
+   BOOST_REQUIRE_EQUAL(X509_NAME_add_entry_by_txt(subject.get(), "CN", MBSTRING_ASC,
                                                   reinterpret_cast<const unsigned char*>(hostname), -1, -1, 0),
                        1);
-   BOOST_REQUIRE_EQUAL(X509_set_issuer_name(certificate.get(), subject), 1);
+   BOOST_REQUIRE_EQUAL(X509_set_subject_name(certificate.get(), subject.get()), 1);
+   BOOST_REQUIRE_EQUAL(X509_set_issuer_name(certificate.get(), subject.get()), 1);
    auto extension = std::unique_ptr<X509_EXTENSION, decltype(&X509_EXTENSION_free)>{
        X509V3_EXT_conf_nid(nullptr, nullptr, NID_basic_constraints, "critical,CA:TRUE"), X509_EXTENSION_free};
    BOOST_REQUIRE(extension);

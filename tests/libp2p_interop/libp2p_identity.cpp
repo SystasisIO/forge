@@ -128,14 +128,15 @@ libp2p_identity generate_libp2p_identity() {
    require_openssl(X509_gmtime_adj(X509_getm_notAfter(certificate.get()), 100L * 365L * 24L * 60L * 60L) != nullptr,
                    "failed to set libp2p certificate notAfter");
    require_openssl(X509_set_pubkey(certificate.get(), key.get()) == 1, "failed to set libp2p certificate key");
-   auto* name = X509_get_subject_name(certificate.get());
+   auto name = std::unique_ptr<X509_NAME, decltype(&X509_NAME_free)>{X509_NAME_new(), X509_NAME_free};
    require_openssl(name != nullptr, "failed to allocate libp2p certificate subject");
    const auto serial = std::string{"forge-libp2p-interop"};
-   require_openssl(X509_NAME_add_entry_by_txt(name, "serialNumber", MBSTRING_ASC,
+   require_openssl(X509_NAME_add_entry_by_txt(name.get(), "serialNumber", MBSTRING_ASC,
                                               reinterpret_cast<const unsigned char*>(serial.data()),
-                                              static_cast<int>(serial.size()), -1, 0) == 1,
+                                              static_cast<int>(serial.size()), -1, 0) == 1 &&
+                       X509_set_subject_name(certificate.get(), name.get()) == 1,
                    "failed to set libp2p certificate subject");
-   require_openssl(X509_set_issuer_name(certificate.get(), name) == 1, "failed to set libp2p certificate issuer");
+   require_openssl(X509_set_issuer_name(certificate.get(), name.get()) == 1, "failed to set libp2p certificate issuer");
 
    auto object = std::unique_ptr<ASN1_OBJECT, decltype(&ASN1_OBJECT_free)>{
        OBJ_txt2obj("1.3.6.1.4.1.53594.1.1", 1), &ASN1_OBJECT_free};

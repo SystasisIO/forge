@@ -132,10 +132,15 @@ core::bytes certificate::extension(std::string_view oid) const {
    }
    auto* extension_value = X509_get_ext(parsed.get(), index);
    const auto* data = extension_value == nullptr ? nullptr : X509_EXTENSION_get_data(extension_value);
-   if (data == nullptr || data->data == nullptr || data->length <= 0) {
+   if (data == nullptr) {
       return {};
    }
-   return core::bytes(data->data, data->data + data->length);
+   const auto* bytes = ASN1_STRING_get0_data(data);
+   const auto length = ASN1_STRING_length(data);
+   if (bytes == nullptr || length <= 0) {
+      return {};
+   }
+   return core::bytes(bytes, bytes + length);
 }
 
 core::bytes certificate::fingerprint_sha256() const {

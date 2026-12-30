@@ -1199,6 +1199,7 @@ target_link_libraries(
    forge_codec_json
    forge_crypto_asymmetric
    forge_crypto_symmetric
+   OpenSSL::Crypto
    Boost::included_unit_test_framework
 )
 add_test(NAME test_forge_crypto_asymmetric COMMAND test_forge_crypto_asymmetric WORKING_DIRECTORY ${CMAKE_BINARY_DIR})

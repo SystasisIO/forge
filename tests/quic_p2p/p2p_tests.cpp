@@ -697,12 +697,14 @@ std::vector<std::uint8_t> make_certificate_der_with_libp2p_extension_from_factor
        X509_set_pubkey(certificate.get(), key.get()) != 1) {
       throw std::runtime_error{"failed to configure certificate"};
    }
-   auto* name = X509_get_subject_name(certificate.get());
+   auto name = std::unique_ptr<X509_NAME, decltype(&X509_NAME_free)>{X509_NAME_new(), X509_NAME_free};
    const auto common_name = std::string_view{"forge-libp2p-identity-test"};
    if (name == nullptr ||
-       X509_NAME_add_entry_by_txt(name, "CN", MBSTRING_ASC, reinterpret_cast<const unsigned char*>(common_name.data()),
+       X509_NAME_add_entry_by_txt(name.get(), "CN", MBSTRING_ASC,
+                                  reinterpret_cast<const unsigned char*>(common_name.data()),
                                   static_cast<int>(common_name.size()), -1, 0) != 1 ||
-       X509_set_issuer_name(certificate.get(), name) != 1) {
+       X509_set_subject_name(certificate.get(), name.get()) != 1 ||
+       X509_set_issuer_name(certificate.get(), name.get()) != 1) {
       throw std::runtime_error{"failed to configure certificate subject"};
    }
    const auto public_key_der = certificate_public_key_der(certificate.get());

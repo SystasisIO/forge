@@ -272,14 +272,16 @@ libp2p_tls_material make_libp2p_tls_material(const libp2p_identity_material& ide
    X509_gmtime_adj(X509_getm_notAfter(certificate.get()), 100L * 365L * 24L * 60L * 60L);
    require_openssl(X509_set_pubkey(certificate.get(), certificate_key.get()) == 1,
                    "failed to set libp2p TLS certificate key");
-   auto* name = X509_get_subject_name(certificate.get());
-   require_openssl(name != nullptr, "failed to access libp2p TLS certificate subject");
+   auto name = std::unique_ptr<X509_NAME, decltype(&X509_NAME_free)>{X509_NAME_new(), X509_NAME_free};
+   require_openssl(name != nullptr, "failed to allocate libp2p TLS certificate subject");
    const auto organization = std::string_view{"libp2p.io"};
-   require_openssl(X509_NAME_add_entry_by_txt(name, "O", MBSTRING_ASC,
+   require_openssl(X509_NAME_add_entry_by_txt(name.get(), "O", MBSTRING_ASC,
                                               reinterpret_cast<const unsigned char*>(organization.data()),
-                                              static_cast<int>(organization.size()), -1, 0) == 1,
+                                              static_cast<int>(organization.size()), -1, 0) == 1 &&
+                       X509_set_subject_name(certificate.get(), name.get()) == 1,
                    "failed to set libp2p TLS certificate subject");
-   require_openssl(X509_set_issuer_name(certificate.get(), name) == 1, "failed to set libp2p TLS certificate issuer");
+   require_openssl(X509_set_issuer_name(certificate.get(), name.get()) == 1,
+                   "failed to set libp2p TLS certificate issuer");
    add_libp2p_extension(certificate.get(), extension);
    require_openssl(X509_sign(certificate.get(), certificate_key.get(), nullptr) > 0,
                    "failed to self-sign libp2p TLS certificate");
