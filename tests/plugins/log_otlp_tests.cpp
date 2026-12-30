@@ -29,6 +29,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -831,6 +832,24 @@ BOOST_AUTO_TEST_CASE(log_otlp_keeps_literal_headers_compatible) {
    BOOST_TEST(requests.front().authorization == "Bearer literal");
 
    harness.shutdown();
+}
+
+BOOST_AUTO_TEST_CASE(log_otlp_rejects_invalid_literal_headers_without_exposing_values) {
+   for (const auto& [name, value] : {std::pair{"", "secret-token"}, std::pair{"Bad Header", "secret-token"},
+                                    std::pair{"Bad:Header", "secret-token"},
+                                    std::pair{"X-Forge-Test", "secret-token\r\nInjected: yes"}}) {
+      BOOST_TEST_CONTEXT("header name: " << name) {
+         auto harness = plugin_harness{};
+         auto document = plugin_config("http://localhost:4318", {logger_route("default")});
+         document.set("plugins.log.otlp.headers", forge::config::core::value::array_type{literal_header(name, value)});
+         try {
+            harness.configure(document);
+            BOOST_FAIL("invalid literal header was accepted");
+         } catch (const log_otlp::exceptions::invalid_config& error) {
+            BOOST_TEST(std::string_view{error.what()}.find("secret-token") == std::string_view::npos);
+         }
+      }
+   }
 }
 
 BOOST_AUTO_TEST_CASE(log_otlp_redacts_secret_material_when_resolution_is_denied) {

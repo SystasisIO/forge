@@ -6881,16 +6881,15 @@ BOOST_AUTO_TEST_CASE(http_server_owner_disconnect_watch_preserves_pipelined_keep
    forge::asio::blocking::run(runtime, server.async_stop());
 }
 
-BOOST_AUTO_TEST_CASE(http_server_full_request_buffer_applies_backpressure_without_canceling_owner) {
-   constexpr auto request_buffer_bytes = std::size_t{128U};
+void check_full_request_buffer(std::size_t header_limit, const std::string& body) {
    auto runtime = forge::asio::runtime{forge::asio::runtime_options{.worker_threads = 2}};
    auto owner_canceled = std::make_shared<std::atomic_bool>(false);
    auto requests = std::make_shared<std::atomic<unsigned>>(0);
    auto server = forge::net::http::server{
        runtime,
        server_config{
-           .max_request_body_bytes = 0,
-           .max_header_bytes = request_buffer_bytes,
+           .max_request_body_bytes = body.size(),
+           .max_header_bytes = header_limit,
            .read_timeout = std::chrono::seconds{2},
            .idle_timeout = std::chrono::seconds{2},
        },
@@ -6906,16 +6905,22 @@ BOOST_AUTO_TEST_CASE(http_server_full_request_buffer_applies_backpressure_withou
              }
              co_return make_text_response(context.request, status::ok, "first");
           }
-          co_return make_text_response(context.request, status::ok, "second");
+          co_return make_text_response(context.request, status::ok, "second" + context.request.body());
        },
    };
    forge::asio::blocking::run(runtime, server.async_start());
 
-   auto second_request = std::string{"GET /second HTTP/1.1\r\nHost: x\r\nConnection: close\r\nX-Pad: "};
-   BOOST_REQUIRE_LT(second_request.size() + 4U, request_buffer_bytes);
-   second_request.append(request_buffer_bytes - second_request.size() - 4U, 'a');
+   auto second_request = body.empty() ? std::string{"GET"} : std::string{"POST"};
+   second_request += " /second HTTP/1.1\r\nHost: x\r\nConnection: close\r\n";
+   if (!body.empty()) {
+      second_request += "Content-Length: " + std::to_string(body.size()) + "\r\n";
+   }
+   second_request += "X-Pad: ";
+   BOOST_REQUIRE_LT(second_request.size() + 4U, header_limit);
+   second_request.append(header_limit - second_request.size() - 4U, 'a');
    second_request += "\r\n\r\n";
-   BOOST_REQUIRE_EQUAL(second_request.size(), request_buffer_bytes);
+   second_request += body;
+   BOOST_REQUIRE_EQUAL(second_request.size(), header_limit + body.size());
 
    auto io_context = asio::io_context{};
    auto stream = beast::tcp_stream{io_context};
@@ -6934,12 +6939,27 @@ BOOST_AUTO_TEST_CASE(http_server_full_request_buffer_applies_backpressure_withou
    auto second_message = beast_http::response<beast_http::string_body>{};
    beast_http::read(stream, buffer, second_message);
 
-   BOOST_TEST(to_http_response(first_message).body() == "first");
-   BOOST_TEST(to_http_response(second_message).body() == "second");
+   const auto first = to_http_response(first_message);
+   const auto second = to_http_response(second_message);
+   BOOST_TEST(first.result() == status::ok);
+   BOOST_TEST(first.body() == "first");
+   BOOST_TEST(first.keep_alive());
+   BOOST_TEST(second.result() == status::ok);
+   BOOST_TEST(second.body() == "second" + body);
+   BOOST_TEST(!second.keep_alive());
    BOOST_TEST(!owner_canceled->load());
    BOOST_TEST(requests->load() == 2U);
 
    forge::asio::blocking::run(runtime, server.async_stop());
+}
+
+BOOST_AUTO_TEST_CASE(http_server_full_request_buffer_applies_backpressure_without_canceling_owner) {
+   BOOST_TEST_CONTEXT("GET at the header limit") {
+      check_full_request_buffer(128, {});
+   }
+   BOOST_TEST_CONTEXT("POST at both header and body limits") {
+      check_full_request_buffer(512, std::string(64, 'x'));
+   }
 }
 
 BOOST_AUTO_TEST_CASE(http_server_allows_response_generation_beyond_idle_timeout) {
