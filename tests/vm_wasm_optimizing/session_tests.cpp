@@ -196,6 +196,31 @@ void admission_saturation(forge::asio::runtime& runtime, forge::asio::compute::p
       std::rethrow_exception(failure);
 }
 
+void check_import_binding(forge::asio::runtime& runtime, oc::compiler_session& session,
+                          const std::filesystem::path& cache, oc::compile_configuration configuration) {
+   // ping never calls env.unused, but compilation still requires its binding.
+   configuration.imports.clear();
+   auto sample = oc::compile_request{{}, std::move(configuration)};
+   sample.wasm = {0, 0x61, 0x73, 0x6d, 1, 0, 0, 0,
+                   1, 4, 1, 0x60, 0, 0,
+                   2, 14, 1, 3, 'e', 'n', 'v', 6, 'u', 'n', 'u', 's', 'e', 'd', 0, 0,
+                   3, 2, 1, 0,
+                   7, 8, 1, 4, 'p', 'i', 'n', 'g', 0, 1,
+                   10, 4, 1, 2, 0, 0x0b};
+   const auto identity = oc::identify(sample);
+   auto missing = enqueue(session, sample);
+   rejects_helper<oc::exceptions::code::unsupported_import>([&] { static_cast<void>(wait(runtime, missing)); });
+   require(!session.ready(identity, sample.configuration) &&
+               !std::filesystem::exists(cache / (identity.str() + ".foc")),
+           "Unbound import published code");
+   sample.configuration.imports = {{"env", "unused", {}}};
+   auto bound = enqueue(session, sample);
+   require(wait(runtime, bound).code.is_prepared(), "Binding the unused import did not permit compilation");
+   sample.wasm.pop_back();
+   auto truncated = enqueue(session, sample);
+   rejects_helper<oc::exceptions::code::invalid_module>([&] { static_cast<void>(wait(runtime, truncated)); });
+}
+
 void exercise(forge::asio::runtime& runtime, forge::asio::compute::pool& compute, oc::session_options configuration,
               const oc::compile_request& request, const oc::compile_request& multi_result,
               oc::compiler_session::completion_status expected) {
@@ -243,6 +268,8 @@ void exercise(forge::asio::runtime& runtime, forge::asio::compute::pool& compute
          auto ticket = enqueue(session, *invalid);
          rejects_helper<oc::exceptions::code::compile_limit>([&] { static_cast<void>(wait(runtime, ticket)); });
       }
+      if (expected == oc::compiler_session::completion_status::compiled)
+         check_import_binding(runtime, session, configuration.cache, request.configuration);
       auto wrong = request;
       wrong.wasm.push_back(0);
       auto invalid = session.enqueue(identity, std::move(wrong), forge::asio::task::priority{});
