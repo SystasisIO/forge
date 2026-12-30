@@ -9,6 +9,7 @@ module;
 #include <atomic>
 #include <array>
 #include <chrono>
+#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
