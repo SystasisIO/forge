@@ -10,6 +10,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <csignal>
 #include <filesystem>
 #include <future>
 #include <iostream>
@@ -221,6 +222,9 @@ class test_plugin final : public forge::app::plugin {
    boost::asio::awaitable<void> on_startup() override {
       ++_state->started;
       event(_state, "startup");
+      if (_state->mode == "startup-sigterm") {
+         require(std::raise(SIGTERM) == 0, "could not deliver SIGTERM during startup");
+      }
       if (_state->scenario() == "startup-failure") {
          throw std::runtime_error{"fixture-secret-startup-marker"};
       }
@@ -456,9 +460,10 @@ forge::app::run_options embedded_options() {
 int embedded_case(const std::shared_ptr<test_state>& state) {
    {
       auto app = embedded_app(state);
+      const auto options = state->mode == "startup-sigterm" ? forge::app::run_options{} : embedded_options();
       const auto result = state->mode == "runner-owned"
-          ? forge::app::run_application(std::move(app), {}, embedded_options())
-          : forge::app::run_application(*app, {}, embedded_options());
+          ? forge::app::run_application(std::move(app), {}, options)
+          : forge::app::run_application(*app, {}, options);
       require(result == 0 && !forge::logging_delivery_metrics().closed, "embedded runner closed global logging");
    }
    require(!forge::logging_delivery_metrics().closed && state->destroyed == 1,
@@ -535,7 +540,7 @@ int main(int argc, char** argv) {
       if (state->mode == "delayed" || state->mode == "external-delayed") {
          return interactive_case(state, path.parent_path());
       }
-      if (state->mode == "runner-reference" || state->mode == "runner-owned") {
+      if (state->mode == "runner-reference" || state->mode == "runner-owned" || state->mode == "startup-sigterm") {
          return embedded_case(state);
       }
       if (state->mode == "concurrent") {

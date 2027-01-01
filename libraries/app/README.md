@@ -615,6 +615,10 @@ values.
 ## Process Signals
 
 `run_daemon(...)` delegates SIGINT/SIGTERM waiting to the lifecycle runner.
+Without a custom waiter, the runner registers enabled signals after configuration
+and before startup. A signal received during startup stays queued until startup
+completes. Startup failures still follow the normal failure cleanup path.
+
 `request_stop()` is synchronous and `noexcept`, but it signals intent rather
 than joining cleanup. Those properties do not make it POSIX async-signal-safe;
 do not call it from a raw signal handler. An embedding host should await its

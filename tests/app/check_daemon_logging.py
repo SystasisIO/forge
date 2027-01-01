@@ -198,12 +198,16 @@ def ordinary(binary, mode, path):
         assert completed.stderr == b"", ("configured JSONL daemon wrote directly to stderr", mode, completed.stderr)
         safe_output(path.read_bytes())
     items = reports(completed.stdout)
-    if mode in {"runner-reference", "runner-owned", "concurrent"}:
+    if mode in {"runner-reference", "runner-owned", "startup-sigterm", "concurrent"}:
         opened = phase(items, "EMBEDDED_OPEN")
         assert opened["closed"] == 0 and opened["premature"] == 0, opened
         drained(phase(items, "FINAL"))
         entries = records(path)
         marker(entries, "app.destroy/main")
+        if mode == "startup-sigterm":
+            assert opened["started"] == 1 and opened["cleaned"] == 1, opened
+            marker(entries, "cleanup.final/main")
+            assert sum(entry.get("fields", {}).get("event") == "runner.signal" for entry in entries) == 1, entries
         if mode == "concurrent":
             marker(entries, "concurrent.still.running/second")
             marker(entries, "app.destroy/second")
@@ -304,7 +308,7 @@ def main():
         "default-invalid-cli", "default-factory-empty", "default-factory-null", "default-factory-throw",
         "timeout-default-invalid-cli", "timeout-default-factory-empty", "timeout-default-factory-null",
         "timeout-default-factory-throw",
-        "typed-startup-failure", "timeout-typed-startup-failure",
+        "typed-startup-failure", "timeout-typed-startup-failure", "startup-sigterm",
     )
     with tempfile.TemporaryDirectory(prefix="forge-daemon-logging-") as directory:
         for mode in cases:

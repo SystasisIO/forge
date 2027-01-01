@@ -18,6 +18,7 @@ module;
 #include <exception>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <thread>
 #include <utility>
 
@@ -59,15 +60,7 @@ void log_runner(application_shell& app, const char* event, const char* operation
    }
 }
 
-boost::asio::awaitable<void> wait_for_os_signal(application_shell& app, const run_options& options) {
-   auto signals = boost::asio::signal_set{app.runtime().context()};
-   if (options.handle_sigint) {
-      signals.add(SIGINT);
-   }
-   if (options.handle_sigterm) {
-      signals.add(SIGTERM);
-   }
-
+boost::asio::awaitable<void> wait_for_os_signal(application_shell& app, boost::asio::signal_set& signals) {
    auto error = boost::system::error_code{};
    co_await signals.async_wait(boost::asio::redirect_error(boost::asio::use_awaitable, error));
    if (error) {
@@ -189,12 +182,23 @@ int run_application_impl(application_shell& app, const forge::config::core::docu
    try {
       app.configure(document);
       stage = "startup";
+      // Plugins can announce readiness during startup. Asio queues signals until the wait begins.
+      std::optional<boost::asio::signal_set> signals;
+      if (!options.wait_for_stop && (options.handle_sigint || options.handle_sigterm)) {
+         signals.emplace(app.runtime().context());
+         if (options.handle_sigint) {
+            signals->add(SIGINT);
+         }
+         if (options.handle_sigterm) {
+            signals->add(SIGTERM);
+         }
+      }
       forge::asio::blocking::run(app.runtime(), app.startup());
       stage = "wait_for_stop";
       if (options.wait_for_stop) {
          forge::asio::blocking::run(app.runtime(), options.wait_for_stop(app));
-      } else if (options.handle_sigint || options.handle_sigterm) {
-         forge::asio::blocking::run(app.runtime(), wait_for_os_signal(app, options));
+      } else if (signals) {
+         forge::asio::blocking::run(app.runtime(), wait_for_os_signal(app, *signals));
       } else {
          stage = "foreground";
          exit_code = app.run();
