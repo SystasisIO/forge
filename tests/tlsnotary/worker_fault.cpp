@@ -95,6 +95,16 @@ int main(int, char** argv) {
 
    if (mode == "crash")
       return 9;
+   if (mode == "io-legacy")
+      return write_frame(128, {0, 0, 0, 2}) ? 0 : 1;
+   if (mode == "io-unknown")
+      return write_frame(128, {0, 0, 0, 2, 18}) ? 0 : 1;
+   if (mode == "io-malformed")
+      return write_frame(128, {0, 0, 0, 2, 14, 'x'}) ? 0 : 1;
+   if (mode == "rejected")
+      return write_frame(128, {0, 0, 0, 3, 14}) ? 0 : 1;
+   if (mode == "io-verify")
+      return write_frame(128, {0, 0, 0, 2, 14}) ? 0 : 1;
    if (mode == "window-burst") {
       // Host flow-control/ownership only; no TLS transcript is authenticated.
       // Each host ACK allows another frame, while the lower stream retains all

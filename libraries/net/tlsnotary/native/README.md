@@ -97,11 +97,33 @@ frame outstanding per channel. These credits and acknowledgements prevent
 unbounded queues and cross-channel head-of-line deadlocks. Both directions
 remain independently driven while awaiting acknowledgements.
 
-The terminal payload starts with `u32 status`. Failure contains this field only:
+The terminal payload starts with `u32 status`. Failure codes are:
 1 configuration, 2 I/O, 3 rejected, 4 upstream internal, 5 cancelled,
 6 timeout, 7 limit, 8 verification, 9 IPC protocol. Mapping uses upstream typed
 category methods and call-site phase, never error text. No upstream error string
 or request bytes are sent to stderr, diagnostic fields, or failure results.
+
+Only I/O failures may append one `u8` identifying the operation that reported
+the failure. A four-byte failure remains valid. The host maps the status as
+before and logs `tlsnotary.worker_io_failure` with session ID, role and stage only for a
+known stage and an exact five-byte I/O failure. An interrupted IPC channel
+may prevent delivery of the terminal frame.
+
+| ID | Stage | ID | Stage |
+| --- | --- | --- | --- |
+| 1 | ipc_read | 2 | ipc_write |
+| 3 | peer_input | 4 | peer_output |
+| 5 | server_input | 6 | server_output |
+| 7 | session | 8 | request_write |
+| 9 | response_read | 10 | session_driver |
+| 11 | request_close | 12 | prover_commit |
+| 13 | prove | 14 | verify |
+| 15 | prover_run | 16 | verifier_commit |
+| 17 | verifier_accept | | |
+
+Input flows from the host into the local protocol. Output flows back to the
+host, including the acknowledgement of a write. A stage identifies where
+the worker observed the error and cannot establish which endpoint caused it.
 
 On success (`status=0`) the remaining fields are:
 

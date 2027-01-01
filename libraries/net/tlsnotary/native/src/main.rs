@@ -8,7 +8,7 @@ mod commitment;
 mod protocol;
 mod session;
 
-use protocol::{Config, Failure, Result};
+use protocol::{Config, Failure, IoStage, Result};
 use std::{future::Future, os::fd::FromRawFd, time::Duration};
 use tokio::{net::UnixStream, sync::mpsc, task::JoinSet};
 
@@ -35,7 +35,7 @@ async fn coordinate(
                 Ok(output) => completed = Some(output),
                 Err(error) => return Err(error),
             },
-            result = &mut input => return Err(result.err().unwrap_or(Failure::Io)),
+            result = &mut input => return Err(result.err().unwrap_or(Failure::Io(IoStage::IpcRead))),
             _ = &mut deadline => return Err(Failure::Timeout),
             // A closed session driver can drop its streams before the protocol
             // future resumes its own join. All bridge jobs may therefore finish
@@ -70,17 +70,10 @@ async fn worker(io: UnixStream) -> Result<()> {
     if frame.data.get(..4) == Some(&protocol::MAGIC_RETAINED.to_be_bytes())
         && frame.data.get(4) == Some(&3)
     {
-        let status = commitment::check(&frame.data)
+        let data = commitment::check(&frame.data)
             .err()
-            .map_or(0, |error| error as u32);
-        protocol::write_frame(
-            &mut writer,
-            &protocol::Frame {
-                kind: 128,
-                data: status.to_be_bytes().to_vec(),
-            },
-        )
-        .await?;
+            .map_or_else(|| 0u32.to_be_bytes().to_vec(), Failure::encode);
+        protocol::write_frame(&mut writer, &protocol::Frame { kind: 128, data }).await?;
         return Ok(());
     }
     let config = match Config::parse(&frame.data) {
@@ -90,7 +83,7 @@ async fn worker(io: UnixStream) -> Result<()> {
                 &mut writer,
                 &protocol::Frame {
                     kind: 128,
-                    data: (error as u32).to_be_bytes().to_vec(),
+                    data: error.encode(),
                 },
             )
             .await?;
@@ -116,7 +109,7 @@ async fn worker(io: UnixStream) -> Result<()> {
             let failed = result.is_err();
             let _ = message.written.send(result);
             if failed {
-                return Err(Failure::Io);
+                return Err(Failure::Io(IoStage::IpcWrite));
             }
         }
         Result::<()>::Ok(())
@@ -142,7 +135,7 @@ async fn worker(io: UnixStream) -> Result<()> {
     };
     tasks.abort_all();
     while tasks.join_next().await.is_some() {}
-    let data = result.unwrap_or_else(|error| (error as u32).to_be_bytes().to_vec());
+    let data = result.unwrap_or_else(Failure::encode);
     // Output may fail if the host has disconnected; never wait indefinitely for
     // a host which stopped draining IPC after cancellation.
     let _ = tokio::time::timeout(Duration::from_secs(1), bridge::emit(&output, 128, data)).await;
@@ -165,8 +158,12 @@ fn main() {
             .build()
             .map_err(|_| Failure::Internal)?;
         let socket = unsafe { std::os::unix::net::UnixStream::from_raw_fd(0) };
-        socket.set_nonblocking(true)?;
-        let result = runtime.block_on(async { worker(UnixStream::from_std(socket)?).await });
+        socket
+            .set_nonblocking(true)
+            .map_err(|_| Failure::Internal)?;
+        let result = runtime.block_on(async {
+            worker(UnixStream::from_std(socket).map_err(|_| Failure::Internal)?).await
+        });
         runtime.shutdown_timeout(Duration::from_secs(1));
         result
     });
@@ -184,7 +181,9 @@ mod lifecycle_tests {
         let (acknowledge, pending) = tokio::sync::oneshot::channel();
         let mut bridges = JoinSet::new();
         bridges.spawn(async move {
-            pending.await.map_err(|_| Failure::Io)?;
+            pending
+                .await
+                .map_err(|_| Failure::Io(IoStage::PeerOutput))?;
             Ok(())
         });
         let mut completion = tokio::spawn(async move {
@@ -213,7 +212,7 @@ mod lifecycle_tests {
         let mut bridges = JoinSet::new();
         bridges.spawn(async move {
             pending.await.map_err(|_| Failure::Internal)?;
-            Err(Failure::Io)
+            Err(Failure::Io(IoStage::PeerOutput))
         });
         let mut completion = tokio::spawn(async move {
             coordinate(
@@ -230,7 +229,10 @@ mod lifecycle_tests {
                 .is_err()
         );
         release.send(()).unwrap();
-        assert_eq!(completion.await.unwrap(), Err(Failure::Io));
+        assert_eq!(
+            completion.await.unwrap(),
+            Err(Failure::Io(IoStage::PeerOutput))
+        );
     }
 
     #[tokio::test]

@@ -40,7 +40,8 @@ struct temporary_directory {
          std::filesystem::create_symlink(FORGE_TLSNOTARY_FAULT_WORKER, path / mode);
       std::filesystem::create_symlink(FORGE_TLSNOTARY_FAULT_WORKER, path / "window-burst");
       for (const auto* mode : {"diagnostic-read-peer", "diagnostic-read-server", "diagnostic-write-peer",
-                               "diagnostic-write-server", "diagnostic-close-peer", "diagnostic-close-server"})
+                               "diagnostic-write-server", "diagnostic-close-peer", "diagnostic-close-server",
+                               "io-legacy", "io-unknown", "io-malformed", "rejected", "io-verify"})
          std::filesystem::create_symlink(FORGE_TLSNOTARY_FAULT_WORKER, path / mode);
    }
 
@@ -913,7 +914,22 @@ void lazy_operation_test(const temporary_directory& files, const identity& ident
    forge::asio::blocking::run(runtime, compute.shutdown());
 }
 
-void channel_diagnostic_tests(const temporary_directory& files, const identity& identity) {
+void check_diagnostic(const forge::log_record& record, const forge::log_fields& expected) {
+   check(record.logger == "forge.net.tlsnotary" && record.level.value == forge::log_level::warn,
+         "TLSNotary failure used the wrong diagnostic boundary");
+   check(record.fields.size() == expected.size(), "TLSNotary diagnostic contains fields outside its allowlist");
+   for (const auto& field : expected) {
+      const auto actual =
+          std::ranges::find_if(record.fields, [&](const auto& value) { return value.key == field.key; });
+      check(actual != record.fields.end() && actual->value == field.value, "TLSNotary diagnostic field changed");
+   }
+   check(forge::format_text_log_record(record).find("secret-sentinel") == std::string::npos &&
+             forge::format_json_log_record(record).find("secret-sentinel") == std::string::npos,
+         "TLSNotary diagnostic leaked exception text or context");
+   check(record.exception_chain.empty() && !record.stacktrace, "TLSNotary diagnostic captured private exception data");
+}
+
+void diagnostic_tests(const temporary_directory& files, const identity& identity, const std::filesystem::path& worker) {
    struct scenario {
       const char* worker;
       bool server;
@@ -984,9 +1000,6 @@ void channel_diagnostic_tests(const temporary_directory& files, const identity& 
 
       const auto records = captured->snapshot();
       check(records.size() == index + 1, "channel failure diagnostic was absent or duplicated");
-      const auto& record = records.back();
-      check(record.logger == "forge.net.tlsnotary" && record.level.value == forge::log_level::warn,
-            "channel failure used the wrong diagnostic boundary");
       const auto& failed = test.server ? server : peer;
       const auto location =
           std::string_view{test.cause_kind} == "forge" ? failed->failure_location : std::source_location{};
@@ -1004,16 +1017,48 @@ void channel_diagnostic_tests(const temporary_directory& files, const identity& 
                                                                        ? "system" : "unknown"},
                                               {"native_code", std::to_string(test.failure == channel_failure_kind::forge_native
                                                                                 ? ENOTCONN : 0)}};
-      check(record.fields.size() == expected.size(), "channel diagnostic contains fields outside its allowlist");
-      for (const auto& field : expected) {
-         const auto actual =
-             std::ranges::find_if(record.fields, [&](const auto& value) { return value.key == field.key; });
-         check(actual != record.fields.end() && actual->value == field.value, "channel diagnostic field changed");
-      }
-      check(forge::format_text_log_record(record).find("secret-sentinel") == std::string::npos &&
-                forge::format_json_log_record(record).find("secret-sentinel") == std::string::npos,
-            "channel diagnostic leaked exception text or context");
-      check(record.exception_chain.empty() && !record.stacktrace, "channel diagnostic captured private exception data");
+      check_diagnostic(records.back(), expected);
+   }
+   for (const auto* mode : {"io-legacy", "io-unknown", "io-malformed", "rejected", "io-verify"}) {
+      auto owner = tlsn::engine{runtime, compute.get_executor(), {.worker_path = files.path / mode}};
+      const auto cleanup = engine_cleanup{runtime, owner};
+      const auto before = captured->snapshot().size();
+      auto streams = pair(runtime);
+      auto completion = start_verifier(runtime, owner, std::move(streams.first), identity, 300);
+      if (std::string_view{mode} == "rejected")
+         throws<tlsn::exceptions::verification_failed>([&] { static_cast<void>(completion.get()); });
+      else
+         throws<tlsn::exceptions::transport_failed>([&] { static_cast<void>(completion.get()); });
+      forge::asio::blocking::run(runtime, owner.shutdown());
+      no_children();
+
+      const auto records = captured->snapshot();
+      const auto known = std::string_view{mode} == "io-verify";
+      check(records.size() == before + known, "unexpected worker I/O diagnostic count");
+      if (known)
+         check_diagnostic(records.back(), {{"event", "tlsnotary.worker_io_failure"},
+                                           {"session", "300"},
+                                           {"role", "verifier"},
+                                           {"stage", "verify"}});
+   }
+   {
+      auto owner = tlsn::engine{runtime, compute.get_executor(), {.worker_path = worker}};
+      const auto cleanup = engine_cleanup{runtime, owner};
+      const auto before = captured->snapshot().size();
+      auto streams = pair(runtime);
+      // Keep the peer's read half open so a failed host write cannot mask the native verifier's EOF.
+      forge::asio::blocking::run(runtime, streams.second.async_close_write());
+      auto completion = start_verifier(runtime, owner, std::move(streams.first), identity, 301);
+      throws<tlsn::exceptions::transport_failed>([&] { static_cast<void>(completion.get()); });
+      forge::asio::blocking::run(runtime, owner.shutdown());
+      no_children();
+
+      const auto records = captured->snapshot();
+      check(records.size() == before + 1, "native verifier EOF diagnostic absent or duplicated");
+      check_diagnostic(records.back(), {{"event", "tlsnotary.worker_io_failure"},
+                                        {"session", "301"},
+                                        {"role", "verifier"},
+                                        {"stage", "verifier_commit"}});
    }
    forge::asio::blocking::run(runtime, compute.shutdown());
 }
@@ -1224,7 +1269,7 @@ int main(int argc, char** argv) {
       std::cout << "stage faults" << std::endl;
       fault_tests(files, identity);
       std::cout << "stage channel-diagnostics" << std::endl;
-      channel_diagnostic_tests(files, identity);
+      diagnostic_tests(files, identity, worker);
       const auto cases = std::array{"deferred", "wrong-root", "wrong-server", "wrong-mask", "online", "identity-only"};
       for (unsigned failure = 0; failure < cases.size(); ++failure) {
          std::cout << "stage MPC case " << failure << " " << cases[failure] << std::endl;

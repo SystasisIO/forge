@@ -631,6 +631,19 @@ boost::asio::awaitable<void> native_exchange::write_channel(bool server, std::ve
 result native_exchange::decode(std::span<const std::uint8_t> payload) const {
    auto input = wire{payload};
    const auto native_code = input.take(4);
+   if (!_check && native_code == 2 && payload.size() == 5) {
+      // Only the worker's fixed stage IDs are diagnostic. Never format an untrusted failure payload.
+      static constexpr auto stages = std::array{
+          "",               "ipc_read",      "ipc_write",     "peer_input",    "peer_output",
+          "server_input",   "server_output", "session",       "request_write", "response_read",
+          "session_driver", "request_close", "prover_commit", "prove",         "verify",
+          "prover_run", "verifier_commit", "verifier_accept"};
+      const auto stage = payload.back();
+      if (stage != 0 && stage < stages.size())
+         wlog("forge.net.tlsnotary", "Native TLSNotary I/O failed",
+              ("event", "tlsnotary.worker_io_failure")("session", _options.id)(
+                  "role", _prover ? "prover" : "verifier")("stage", stages[stage]));
+   }
    if (native_code != 0)
       FORGE_THROW_CODE(status(native_code), "native TLSNotary session failed");
    if (_check) {

@@ -1,4 +1,4 @@
-use crate::protocol::{self, CHUNK, Failure, Frame, Result};
+use crate::protocol::{self, CHUNK, Failure, Frame, IoStage, Result};
 use std::sync::{
     Arc,
     atomic::{AtomicBool, AtomicU64, Ordering},
@@ -22,8 +22,8 @@ pub async fn emit(sender: &Sender, kind: u8, data: Vec<u8>) -> Result<()> {
             written,
         })
         .await
-        .map_err(|_| Failure::Io)?;
-    result.await.map_err(|_| Failure::Io)?
+        .map_err(|_| Failure::Io(IoStage::IpcWrite))?;
+    result.await.map_err(|_| Failure::Io(IoStage::IpcWrite))?
 }
 
 pub struct Lane {
@@ -72,6 +72,11 @@ pub fn lane(
     sender: Sender,
     tasks: &mut JoinSet<Result<()>>,
 ) -> (DuplexStream, Lane) {
+    let (input, output) = if channel == 1 {
+        (IoStage::PeerInput, IoStage::PeerOutput)
+    } else {
+        (IoStage::ServerInput, IoStage::ServerOutput)
+    };
     let (protocol, bridge) = tokio::io::duplex(CHUNK);
     let (mut upstream_output, mut upstream_input) = tokio::io::split(bridge);
     let (input_tx, mut input_rx) = mpsc::channel::<Vec<u8>>(1);
@@ -90,12 +95,18 @@ pub fn lane(
                 (CHUNK as u32).to_be_bytes().to_vec(),
             )
             .await?;
-            let data = input_rx.recv().await.ok_or(Failure::Io)?;
+            let data = input_rx.recv().await.ok_or(Failure::Io(input))?;
             if data.is_empty() {
-                upstream_input.shutdown().await?;
+                upstream_input
+                    .shutdown()
+                    .await
+                    .map_err(|_| Failure::Io(input))?;
                 return Ok(());
             }
-            upstream_input.write_all(&data).await?;
+            upstream_input
+                .write_all(&data)
+                .await
+                .map_err(|_| Failure::Io(input))?;
         }
     });
     let writer_pending = writing.clone();
@@ -103,7 +114,10 @@ pub fn lane(
     tasks.spawn(async move {
         let mut bytes = vec![0; CHUNK];
         loop {
-            let count = upstream_output.read(&mut bytes).await?;
+            let count = upstream_output
+                .read(&mut bytes)
+                .await
+                .map_err(|_| Failure::Io(output))?;
             charge(&write_budget, maximum, count)?;
             writer_pending.store(true, Ordering::Release);
             emit(
@@ -112,7 +126,7 @@ pub fn lane(
                 bytes[..count].to_vec(),
             )
             .await?;
-            ack_rx.recv().await.ok_or(Failure::Io)?;
+            ack_rx.recv().await.ok_or(Failure::Io(output))?;
             if count == 0 {
                 return Ok(());
             }
@@ -173,6 +187,45 @@ mod tests {
         tasks.abort_all();
         while tasks.join_next().await.is_some() {}
     }
+    #[tokio::test]
+    async fn closed_session_input_identifies_the_lane() {
+        for (channel, stage) in [(1, 3), (2, 5)] {
+            let (sender, mut outgoing) = mpsc::channel(8);
+            let mut tasks = JoinSet::new();
+            let (io, mut lane) = lane(channel, 128, sender, &mut tasks);
+            let credit = outgoing.recv().await.unwrap();
+            assert_eq!(credit.frame.kind, channel + 16);
+            drop(io);
+            credit.written.send(Ok(())).unwrap();
+            lane.data(b"private".to_vec(), false).unwrap();
+            let error = tasks.join_next().await.unwrap().unwrap().unwrap_err();
+            assert_eq!(error.encode(), [0, 0, 0, 2, stage]);
+            tasks.shutdown().await;
+        }
+    }
+
+    #[tokio::test]
+    async fn lost_write_acknowledgement_identifies_the_lane() {
+        for (channel, stage) in [(1, 4), (2, 6)] {
+            let (sender, mut outgoing) = mpsc::channel(8);
+            let mut tasks = JoinSet::new();
+            let (mut io, lane) = lane(channel, 128, sender, &mut tasks);
+            io.write_all(b"private").await.unwrap();
+            loop {
+                let message = outgoing.recv().await.unwrap();
+                message.written.send(Ok(())).unwrap();
+                if message.frame.kind == channel {
+                    break;
+                }
+                assert_eq!(message.frame.kind, channel + 16);
+            }
+            drop(lane.acknowledgements);
+            let error = tasks.join_next().await.unwrap().unwrap().unwrap_err();
+            assert_eq!(error.encode(), [0, 0, 0, 2, stage]);
+            tasks.shutdown().await;
+        }
+    }
+
     #[test]
     fn combined_wire_budget_fails_closed() {
         let counter = AtomicU64::new(0);

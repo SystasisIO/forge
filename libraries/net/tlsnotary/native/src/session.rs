@@ -1,7 +1,7 @@
 // Upstream API composition follows tlsn's basic MPC example at the pinned
 // revision (MIT OR Apache-2.0). Cryptographic operations remain upstream-owned.
 use crate::commitment::{self, ResolvedSelection};
-use crate::protocol::{Config, Failure, Result, put_blob, put_u32, ranges};
+use crate::protocol::{Config, Failure, IoStage, Result, put_blob, put_u32, ranges};
 use futures::{AsyncReadExt, AsyncWriteExt};
 use rangeset::set::RangeSet;
 use std::{future::IntoFuture, ops::Range};
@@ -113,7 +113,10 @@ pub async fn run(
             .defer_decryption_from_start(config.deferred)
             .build()
             .map_err(|_| Failure::Configuration)?;
-        let prover = prover.commit(mpc).await?;
+        let prover = prover
+            .commit(mpc)
+            .await
+            .map_err(|error| Failure::upstream(error, IoStage::ProverCommit))?;
         let tls = TlsClientConfig::builder()
             .server_name(ServerName::Dns(
                 config
@@ -133,15 +136,24 @@ pub async fn run(
         // a server which begins its response before consuming the whole request.
         let (mut read, mut write) = connection.split();
         let sending = async {
-            write.write_all(&config.request).await?;
-            write.close().await?;
+            write
+                .write_all(&config.request)
+                .await
+                .map_err(|_| Failure::Io(IoStage::RequestWrite))?;
+            write
+                .close()
+                .await
+                .map_err(|_| Failure::Io(IoStage::RequestClose))?;
             Result::<()>::Ok(())
         };
         let receiving = async {
             let mut bytes = [0; 16384];
             let mut received = 0usize;
             loop {
-                let count = read.read(&mut bytes).await?;
+                let count = read
+                    .read(&mut bytes)
+                    .await
+                    .map_err(|_| Failure::Io(IoStage::ResponseRead))?;
                 if count == 0 {
                     break;
                 }
@@ -159,7 +171,8 @@ pub async fn run(
             .join_next()
             .await
             .ok_or(Failure::Internal)?
-            .map_err(|_| Failure::Internal)??;
+            .map_err(|_| Failure::Internal)?
+            .map_err(|error| Failure::upstream(error, IoStage::ProverRun))?;
         let (sent, recv) = prover.transcript().len();
         let sent_ranges = ranges(&config.reveal_sent, sent)?;
         let recv_ranges = ranges(&config.reveal_recv, recv)?;
@@ -171,7 +184,8 @@ pub async fn run(
                 &recv_ranges,
                 &selections,
             )?)
-            .await?;
+            .await
+            .map_err(|error| Failure::upstream(error, IoStage::Prove))?;
         let mut output = response(&config.server_name, false, sent, recv);
         put_u32(&mut output, 0);
         put_u32(&mut output, 0);
@@ -192,7 +206,11 @@ pub async fn run(
                 .build()
                 .map_err(|_| Failure::Configuration)?,
         )?;
-        let verifier = match verifier.commit().await? {
+        let verifier = match verifier
+            .commit()
+            .await
+            .map_err(|error| Failure::upstream(error, IoStage::VerifierCommit))?
+        {
             VerifierCommitStart::Mpc(verifier) => {
                 let proposed = verifier.config();
                 if proposed.max_sent_data() > config.max_sent
@@ -209,7 +227,12 @@ pub async fn run(
                     verifier.reject(Some("resource limits")).await?;
                     return Err(Failure::Limit);
                 }
-                verifier.accept().await?.run().await?
+                verifier
+                    .accept()
+                    .await
+                    .map_err(|error| Failure::upstream(error, IoStage::VerifierAccept))?
+                    .run()
+                    .await?
             }
             VerifierCommitStart::Proxy(verifier) => {
                 verifier.reject(Some("MPC required")).await?;
@@ -221,7 +244,10 @@ pub async fn run(
         let sent_ranges = ranges(&config.reveal_sent, sent)?;
         let recv_ranges = ranges(&config.reveal_recv, recv)?;
         let selections = commitment::resolve(&config.commitments, sent, recv)?;
-        let verifier = verifier.verify().await?;
+        let verifier = verifier
+            .verify()
+            .await
+            .map_err(|error| Failure::upstream(error, IoStage::Verify))?;
         if !verifier.request().server_identity()
             || !verifier.request().reveal().is_some_and(|(sent, recv)| {
                 sent == &RangeSet::new_from_slice(&sent_ranges)
@@ -285,7 +311,8 @@ pub async fn run(
         .join_next()
         .await
         .ok_or(Failure::Internal)?
-        .map_err(|_| Failure::Internal)??;
+        .map_err(|_| Failure::Internal)?
+        .map_err(|error| Failure::upstream(error, IoStage::SessionDriver))?;
     Ok(output)
 }
 

@@ -9,37 +9,75 @@ pub const MAX_RECORD: usize = 2 * 1024 * 1024;
 pub const CHUNK: usize = 16384;
 pub const END: u32 = u32::MAX;
 
+// Frame 128 keeps its four-byte status. Only an I/O failure adds a stage byte.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(u32)]
+#[repr(u8)]
+pub enum IoStage {
+    IpcRead = 1,
+    IpcWrite = 2,
+    PeerInput = 3,
+    PeerOutput = 4,
+    ServerInput = 5,
+    ServerOutput = 6,
+    Session = 7,
+    RequestWrite = 8,
+    ResponseRead = 9,
+    SessionDriver = 10,
+    RequestClose = 11,
+    ProverCommit = 12,
+    Prove = 13,
+    Verify = 14,
+    ProverRun = 15,
+    VerifierCommit = 16,
+    VerifierAccept = 17,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Failure {
-    Configuration = 1,
-    Io = 2,
-    Rejected = 3,
-    Internal = 4,
-    Cancelled = 5,
-    Timeout = 6,
-    Limit = 7,
-    Verification = 8,
-    Protocol = 9,
+    Configuration,
+    Io(IoStage),
+    Rejected,
+    Internal,
+    Cancelled,
+    Timeout,
+    Limit,
+    Verification,
+    Protocol,
 }
 pub type Result<T> = std::result::Result<T, Failure>;
 
-impl From<std::io::Error> for Failure {
-    fn from(_: std::io::Error) -> Self {
-        Self::Io
+impl Failure {
+    pub fn encode(self) -> Vec<u8> {
+        let status: u32 = match self {
+            Self::Configuration => 1,
+            Self::Io(stage) => return vec![0, 0, 0, 2, stage as u8],
+            Self::Rejected => 3,
+            Self::Internal => 4,
+            Self::Cancelled => 5,
+            Self::Timeout => 6,
+            Self::Limit => 7,
+            Self::Verification => 8,
+            Self::Protocol => 9,
+        };
+        status.to_be_bytes().to_vec()
     }
-}
-impl From<tlsn::Error> for Failure {
-    fn from(error: tlsn::Error) -> Self {
+
+    pub fn upstream(error: tlsn::Error, stage: IoStage) -> Self {
         if error.is_config() {
             Self::Configuration
         } else if error.is_io() {
-            Self::Io
+            Self::Io(stage)
         } else if error.is_user() {
             Self::Rejected
         } else {
             Self::Internal
         }
+    }
+}
+
+impl From<tlsn::Error> for Failure {
+    fn from(error: tlsn::Error) -> Self {
+        Self::upstream(error, IoStage::Session)
     }
 }
 
@@ -49,8 +87,9 @@ pub struct Frame {
 }
 
 pub async fn read_frame(reader: &mut (impl AsyncRead + Unpin), bootstrap: bool) -> Result<Frame> {
-    let kind = reader.read_u8().await?;
-    let length = reader.read_u32().await? as usize;
+    let failed = |_| Failure::Io(IoStage::IpcRead);
+    let kind = reader.read_u8().await.map_err(failed)?;
+    let length = reader.read_u32().await.map_err(failed)? as usize;
     let limit = if bootstrap && kind == 0 {
         MAX_RECORD
     } else {
@@ -60,7 +99,7 @@ pub async fn read_frame(reader: &mut (impl AsyncRead + Unpin), bootstrap: bool) 
         return Err(Failure::Limit);
     }
     let mut data = vec![0; length];
-    reader.read_exact(&mut data).await?;
+    reader.read_exact(&mut data).await.map_err(failed)?;
     Ok(Frame { kind, data })
 }
 
@@ -73,10 +112,14 @@ pub async fn write_frame(writer: &mut (impl AsyncWrite + Unpin), frame: &Frame) 
     if frame.data.len() > limit {
         return Err(Failure::Limit);
     }
-    writer.write_u8(frame.kind).await?;
-    writer.write_u32(frame.data.len() as u32).await?;
-    writer.write_all(&frame.data).await?;
-    writer.flush().await?;
+    let failed = |_| Failure::Io(IoStage::IpcWrite);
+    writer.write_u8(frame.kind).await.map_err(failed)?;
+    writer
+        .write_u32(frame.data.len() as u32)
+        .await
+        .map_err(failed)?;
+    writer.write_all(&frame.data).await.map_err(failed)?;
+    writer.flush().await.map_err(failed)?;
     Ok(())
 }
 
@@ -297,10 +340,40 @@ mod tests {
     #[test]
     fn upstream_categories_are_not_parsed_as_text() {
         assert_eq!(
-            Failure::from(tlsn::Error::from(std::io::Error::other("sensitive"))),
-            Failure::Io
+            Failure::from(tlsn::Error::from(std::io::Error::other("sensitive"))).encode(),
+            [0, 0, 0, 2, 7]
         );
     }
+    #[tokio::test]
+    async fn disconnected_ipc_reports_only_direction() {
+        let (mut worker, host) = tokio::io::duplex(32);
+        drop(host);
+        let read = read_frame(&mut worker, false).await.err().unwrap();
+        assert_eq!(read.encode(), [0, 0, 0, 2, 1]);
+        let frame = Frame {
+            kind: 1,
+            data: b"private".to_vec(),
+        };
+        let write = write_frame(&mut worker, &frame).await.unwrap_err();
+        assert_eq!(write.encode(), [0, 0, 0, 2, 2]);
+    }
+
+    #[test]
+    fn non_io_failures_keep_the_four_byte_status() {
+        for (error, code) in [
+            (Failure::Configuration, 1),
+            (Failure::Rejected, 3),
+            (Failure::Internal, 4),
+            (Failure::Cancelled, 5),
+            (Failure::Timeout, 6),
+            (Failure::Limit, 7),
+            (Failure::Verification, 8),
+            (Failure::Protocol, 9),
+        ] {
+            assert_eq!(error.encode(), [0, 0, 0, code]);
+        }
+    }
+
     #[test]
     fn configured_limits_and_trailing_bytes_are_checked() {
         let input = valid();
